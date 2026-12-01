@@ -1,0 +1,52 @@
+# Compila el APK (Android) y el .exe (Windows) en la nube de GitHub, sin instalar nada en tu PC.
+# Uso: pestaña "Actions" de tu repositorio > "Compilar APK y EXE" > "Run workflow".
+# Al terminar, descarga los resultados en la sección "Artifacts" de esa ejecución.
+name: Compilar APK y EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  apk:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Instalar Flet
+        run: pip install "flet[all]==0.86.5"
+      - name: Compilar APK
+        run: flet build apk --verbose
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SistemaArcoiris-Android
+          path: build/apk
+
+  windows:
+    name: Windows (EXE)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar Flet
+        run: pip install "flet[all]==0.86.5"
+      - name: Compilar EXE
+        run: flet build windows --verbose
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SistemaArcoiris-Windows
+          path: build/windows

@@ -1,4 +1,13 @@
+# Entorno y compilados
 .venv/
-build/
+venv/
 __pycache__/
 *.pyc
+build/
+storage/
+certifi/
+
+# Datos personales: NUNCA subir la base de datos a GitHub
+*.db
+*.db.antes_de_importar
+*.csv

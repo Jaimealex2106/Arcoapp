@@ -1,0 +1,23 @@
+# Despliegue en Render (Blueprint). En Render: New + > Blueprint > elige tu repositorio.
+# IMPORTANTE: el disco persistente requiere un plan de pago (Starter). Sin disco,
+# Render borra arcoiris.db en cada reinicio o nuevo deploy.
+services:
+  - type: web
+    name: sistema-arcoiris
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python src/main.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: ARCOIRIS_DATA_DIR
+        value: /var/data
+      - key: ARCOIRIS_CLAVE_ACCESO   # contraseña para entrar a la app web (te la pedirá Render)
+        sync: false
+      - key: ARCOIRIS_CLAVE_ADMIN    # contraseña del modo administrador
+        sync: false
+    disk:
+      name: datos-arcoiris
+      mountPath: /var/data
+      sizeGB: 1

@@ -1,0 +1,32 @@
+[project]
+name = "sistema-arcoiris"
+version = "2.2.0"
+description = "Sistema Arcoíris: directorio, pase de lista, rúbricas y encuentros"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Equipo Coordinador Arcoíris" }]
+
+# Dependencias que se empaquetan dentro del .exe y del .apk
+dependencies = [
+  "flet==0.86.5",
+  "openpyxl==3.1.5",
+]
+
+# Herramientas para compilar en tu PC:  pip install "flet[all]==0.86.5"
+[dependency-groups]
+dev = ["flet[all]==0.86.5"]
+
+[tool.flet]
+org = "com.arcoiris"
+product = "Sistema Arcoiris"
+company = "Movimiento Arcoiris"
+copyright = "Copyright (C) 2026 Movimiento Arcoiris"
+
+[tool.flet.app]
+path = "src"
+
+# Flet 0.86.5 fija jni 1.0.0; versiones nuevas de estas librerías de Flutter exigen jni 1.1+
+# y rompen la compilación. Se fijan las versiones que existían cuando salió Flet 0.86.5.
+[tool.flet.flutter.pubspec.dependency_overrides]
+jni_flutter = "1.0.2"
+shared_preferences_android = "2.4.27"
