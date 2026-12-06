@@ -1,4 +1,4 @@
-# Sistema Arcoíris (`Arcoapp`) — v2.2
+# Sistema Arcoíris (`Arcoapp`) — v2.4
 
 Sistema para administrar el grupo juvenil: padrón de integrantes, pase de lista, ranking ponderado por rúbricas, encuentros/retiros con reparto automático de corrillos por color, y reportes para Excel.
 
@@ -119,16 +119,33 @@ Sube el proyecto a GitHub → pestaña **Actions** → **Compilar APK y EXE** �
 - *Servidores:* reciben un color que aún no han vivido; si ya vivieron los 6, uno de los 4 que vivieron hace más tiempo. Se asigna primero a quien tiene menos opciones, para equilibrar.
 - Repetir el reparto **reemplaza** la asignación de ese encuentro; ya no duplica colores en el historial.
 
-## 9. Unir la información de varias máquinas (secretaría)
+## 9. Preencuentro y día del encuentro (v2.4)
+
+Cada figura equivale a un color: ● Círculo = Celeste · ▲ Triángulo = Rojo · ■ Cuadrado = Amarillo · ▬ Rectángulo = Café · ◆ Rombo = Verde · ★ Estrella = Blanco.
+
+**Preencuentro** (pestaña Preencuentro › "Preencuentro · figuras"): solo se da la **figura**, todavía sin color.
+- Cada computadora elige un **número de mesa distinto** (Mesa 1, 2, 3) y deja las 6 figuras marcadas.
+- La app **rota las 6 figuras** (sugiere la que tiene menos chicos en esa computadora, empezando en un punto distinto según la mesa). Así queda parejo aunque una mesa registre muchos más chicos que otra. Cada mesa necesita material de las 6 figuras.
+- Si un familiar ya tiene figura, la app sugiere la misma.
+- Al final, cada mesa **Respalda BD** y el administrador usa **Combinar BD**.
+
+**Día del encuentro** (pestaña Preencuentro › "Día del encuentro · llegada"):
+- Al llegar, se busca al chico y se toca **«Llegó»**: recibe el **color de su figura**. Si no vivió el preencuentro, recibe el de su familiar (si ya llegó) o el color con menos encuentristas.
+- Si alguien llega y no está en la lista, se registra ahí mismo.
+- Cuando ya no vaya a llegar nadie: **«Quitar a los que no llegaron»** (siguen en el directorio para otro encuentro).
+- Los gafetes muestran la figura solo de quien vivió el preencuentro.
+
+## 10. Unir la información de varias máquinas (secretaría)
 
 1. Cada compañero usa el `.exe`, registra encuentristas (poniendo el **No. de Encuentro** correcto) y al final, en modo administrador, usa **Respaldar BD** y te envía el archivo `.db`.
 2. Tú, en tu máquina (la principal), en modo administrador: **Combinar BD** → eliges uno o varios respaldos a la vez.
 3. La app agrega a cada persona nueva con un **ID nuevo de tu base** (cada máquina numera por separado, así que su ARC-001 no choca con el tuyo), **omite** a quien ya existe con el mismo nombre (aunque cambien acentos o mayúsculas), conserva su participación en encuentros y matricula a los encuentristas cuyo encuentro ya existe en tu base.
-4. Antes de combinar se guarda `arcoiris.db.antes_de_combinar`. Combinar dos veces el mismo archivo no duplica nada.
+4. También se traen las **figuras del preencuentro**; si un chico quedó en dos figuras distintas en dos máquinas, se conserva la de tu base y se avisa en el resumen.
+5. Antes de combinar se guarda `arcoiris.db.antes_de_combinar`. Combinar dos veces el mismo archivo no duplica nada.
 
 > **Importar BD** es distinto: **reemplaza** toda tu base por la del archivo. Úsalo solo para restaurar un respaldo tuyo.
 
-## 10. Novedades de la v2.2
+## 11. Novedades de la v2.2
 
 - **Editar integrante** ahora es un diálogo completo (se quitó el `BottomSheet`, cuyo parámetro `is_scroll_controlled` no existe en Flet 0.86 y provocaba el error). Se puede editar todo: datos personales, sexo, edad (manual si no hay fecha), contacto, tutor, corillo, rúbrica, número de encuentro, historial de morrales, activo, y **su participación en cada encuentro** (tipo, comisión y morral).
 - **Gestión de Encuentros** tiene una 4.ª pestaña, **"Listas y PDF"**, con todas las descargas del encuentro:
@@ -139,7 +156,7 @@ Sube el proyecto a GitHub → pestaña **Actions** → **Compilar APK y EXE** �
 - En **Previsualizar**, los botones de reparto quedan arriba y la lista ocupa el resto del espacio (ya no se esconden botones abajo). Cada servidor tiene su **comisión editable** en la misma fila (Enter para guardar).
 - Pruebas: todas las pantallas y diálogos se revisan contra el código fuente real de Flet 0.86.5 (parámetros, íconos y colores que sí existen) y contra las reglas de diseño que producen el cuadro gris.
 
-## 11. Novedades de la v2.1
+## 12. Novedades de la v2.1
 
 **Directorio**
 - 🎂 Tarjeta de cumpleaños del mes (con flechas para ver otros meses; resalta a quien cumple hoy).
@@ -159,7 +176,7 @@ Sube el proyecto a GitHub → pestaña **Actions** → **Compilar APK y EXE** �
 - **Gafetes en PDF**: 8 por hoja carta, con el color y el santo del corrillo; todos, solo servidores o solo encuentristas.
 - El reparto de encuentristas ahora, además de mantener juntas a las familias y dar el mismo número por color, **empareja edades y sexo** entre colores.
 
-## 12. Correcciones de la v2.0
+## 13. Correcciones de la v2.0
 
 1. **Desplegables que no respondían:** en Flet 0.86 el `Dropdown` usa `on_select`; `on_change` se ignoraba. Afectaba al cambio de actividad en Asistencia, al selector de encuentro, al cambio manual de color en Previsualizar y a Casos Especiales.
 2. **Rúbricas que se "reparaban" solas:** al iniciar, la app volvía a crear las rúbricas borradas o renombradas y volvía a meter los 6 porcentajes en todas (también en las personalizadas y especiales), con lo que la suma pasaba de 100%. Ahora solo se siembran en una base nueva, y la pantalla avisa si alguna rúbrica no suma 100%.

@@ -428,6 +428,12 @@ class MembersView:
                                          + ("…" if len(res["omitidos"]) > 6 else ""), size=12))
             if res["matriculas"]:
                 renglones.append(ft.Text(f"⛺ {res['matriculas']} matrículas a encuentros", size=12))
+            if res.get("figuras"):
+                renglones.append(ft.Text(f"🔷 {res['figuras']} figuras del preencuentro", size=12))
+            if res.get("colores"):
+                renglones.append(ft.Text(f"🎒 {res['colores']} llegadas con color", size=12))
+            for choque in res.get("choques", [])[:10]:
+                renglones.append(ft.Text(f"⚠️ Figura distinta: {choque}", size=12, color=ft.Colors.ORANGE_800))
             if res["encuentros_creados"]:
                 renglones.append(ft.Text("➕ Encuentros nuevos: " + ", ".join(f"#{n}" for n in res["encuentros_creados"]),
                                          size=12))

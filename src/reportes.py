@@ -233,7 +233,7 @@ _ALIAS = {
     "escolaridad": "grado_estudio", "noencuentro": "encuentro_numero", "encuentro": "encuentro_numero",
     "numeroencuentro": "encuentro_numero", "tipo": "tipo", "corrillo": "corillo", "corillo": "corillo",
     "color": "corillo", "historialmorrales": "historial_morrales", "historial": "historial_morrales",
-    "morrales": "historial_morrales", "rubrica": "rubrica",
+    "morrales": "historial_morrales", "rubrica": "rubrica", "edad": "edad",
 }
 
 
@@ -461,6 +461,9 @@ def generar_pdf_gafetes(retiro_numero, incluir="todos"):
         return p[3] if p[3] in logic.COLORES else "Por Asignar"
 
     personas.sort(key=lambda x: (orden[color_de(x[0])], x[1] != "Servidor", x[0][1]))
+    with logic.conectar_bd() as conn:
+        figuras = dict(conn.execute("SELECT miembro_id, COALESCE(figura, '') FROM participaciones WHERE retiro_numero = ?",
+                                    (retiro_numero,)).fetchall())
     if not personas:
         return None
 
@@ -488,6 +491,8 @@ def generar_pdf_gafetes(retiro_numero, incluir="todos"):
             encabezado = (f"CORRILLO DE {logic.NOMBRES_SANTOS[color]}" if color in logic.NOMBRES_SANTOS
                           else "CORRILLO POR ASIGNAR")
             lz.centrado(cx, y + gh - 25, encabezado, 13, True, tinta)
+            if figuras.get(p[0]):
+                lz.centrado(cx, y + gh - 54, f"Figura: {figuras[p[0]]}", 10, True, (110, 110, 110))
 
             lineas, tam = _partir_nombre(p[1].upper() if p[1] else "", gw - 24)
             alto_bloque = len(lineas) * tam * 1.15
@@ -598,7 +603,8 @@ def _filas_morrales(lista):
     filas = []
     for n, (color, nombre, _com) in enumerate(lista, start=1):
         rgb, oscuro = COLOR_RGB[color]
-        filas.append({"valores": [n, color, nombre], "fondo": rgb,
+        etiqueta = f"{color} ({logic.FIGURA_DE_COLOR[color]})" if color in logic.FIGURA_DE_COLOR else color
+        filas.append({"valores": [n, etiqueta, nombre], "fondo": rgb,
                       "tinta": (0, 0, 0) if oscuro else (255, 255, 255)})
     return filas
 
@@ -640,3 +646,30 @@ def generar_pdf_servidores(retiro_numero):
     pdf = _pdf_tabla(f"Lista de Servidores — {_nombre_retiro(retiro_numero)}",
                      f"{total} servidores · {len(grupos)} comisiones · generado el {datetime.now():%d/%m/%Y}", [seccion])
     return f"Servidores_Encuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf", pdf
+
+
+def generar_pdf_preencuentro(retiro_numero):
+    """Lista del preencuentro agrupada por figura (con su color), con teléfonos del tutor."""
+    filas_db = logic.lista_preencuentro(retiro_numero)
+    if not filas_db:
+        return None
+    secciones = []
+    for figura in logic.FIGURAS:
+        grupo = [f for f in filas_db if f[2] == figura]
+        if not grupo:
+            continue
+        color = logic.COLOR_DE_FIGURA[figura]
+        rgb, oscuro = COLOR_RGB[color]
+        filas = [{"valores": [i, logic.nombre_bonito(f[1]), f[3] or "—",
+                              (logic.obtener_miembro(f[0]) or {}).get("direccion") or "—",
+                              logic.nombre_bonito(f[4]) or "—", f[5] or "—"],
+                  "fondo": _claro(rgb, 0.75)} for i, f in enumerate(grupo, start=1)]
+        secciones.append({
+            "titulo": f"{figura.upper()} — {color} ({len(grupo)})",
+            "columnas": [("N°", 0.05, "c"), ("Encuentrista", 0.27, "i"), ("Teléfono", 0.13, "c"),
+                         ("Dirección", 0.19, "i"), ("Tutor", 0.23, "i"), ("Tel. tutor", 0.13, "c")],
+            "filas": filas,
+        })
+    resumen = " · ".join(f"{f}: {n}" for f, n in logic.conteo_figuras(retiro_numero).items())
+    pdf = _pdf_tabla(f"Preencuentro — {_nombre_retiro(retiro_numero)}", resumen, secciones)
+    return f"Preencuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf", pdf

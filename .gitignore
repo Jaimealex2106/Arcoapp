@@ -11,3 +11,9 @@ certifi/
 *.db
 *.db.antes_de_importar
 *.csv
+
+datos/
+demo_video/
+build/
+
+*.antes_de_combinar

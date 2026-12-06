@@ -224,6 +224,10 @@ def inicializar_base_de_datos():
             UNIQUE(retiro_numero, miembro_id)
         )""")
 
+        cols_part = {fila[1] for fila in cursor.execute("PRAGMA table_info(participaciones)")}
+        if "figura" not in cols_part:
+            cursor.execute("ALTER TABLE participaciones ADD COLUMN figura TEXT DEFAULT ''")
+
         # --- Siembra de catálogos (solo en una BD nueva) ---
         if cursor.execute("SELECT COUNT(*) FROM tipos_actividades").fetchone()[0] == 0:
             cursor.executemany(
@@ -342,7 +346,10 @@ def combinar_desde_bytes(datos: bytes) -> tuple[bool, str, dict]:
         n = unicodedata.normalize("NFKD", (n or "").strip().lower())
         return " ".join("".join(c for c in n if not unicodedata.combining(c)).split())
 
-    resumen = {"nuevos": [], "omitidos": [], "encuentros_creados": [], "matriculas": 0}
+    import logic  # importación diferida (logic importa database)
+
+    resumen = {"nuevos": [], "omitidos": [], "encuentros_creados": [], "matriculas": 0,
+               "figuras": 0, "colores": 0, "choques": []}
     if not datos or not datos.startswith(b"SQLite format 3\x00"):
         return False, "El archivo no es una base de datos SQLite válida.", resumen
 
@@ -419,13 +426,42 @@ def combinar_desde_bytes(datos: bytes) -> tuple[bool, str, dict]:
             participaciones = parts_otra.get(m.get("id_unico"), [])
             for p in participaciones:
                 asegurar_retiro(p["retiro_numero"])
-                antes = cur.execute("SELECT COUNT(*) FROM participaciones").fetchone()[0]
-                cur.execute("""
-                    INSERT OR IGNORE INTO participaciones (retiro_numero, miembro_id, tipo_participacion, rol, corillo_asignado)
-                    VALUES (?, ?, ?, ?, ?)
-                """, (p["retiro_numero"], destino_id, p["tipo_participacion"], p.get("rol") or "",
-                      p.get("corillo_asignado") or "Por Asignar"))
-                resumen["matriculas"] += cur.execute("SELECT COUNT(*) FROM participaciones").fetchone()[0] - antes
+                fig_otra = (p.get("figura") or "").strip()
+                existente = cur.execute(
+                    "SELECT COALESCE(figura, ''), COALESCE(corillo_asignado, '') FROM participaciones "
+                    "WHERE retiro_numero = ? AND miembro_id = ?", (p["retiro_numero"], destino_id)).fetchone()
+                if existente is None:
+                    cur.execute("""
+                        INSERT INTO participaciones (retiro_numero, miembro_id, tipo_participacion, rol, corillo_asignado, figura)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, (p["retiro_numero"], destino_id, p["tipo_participacion"], p.get("rol") or "",
+                          p.get("corillo_asignado") or "Por Asignar", fig_otra))
+                    resumen["matriculas"] += 1
+                    if fig_otra:
+                        resumen["figuras"] += 1
+                    continue
+                # Ya estaba inscrito aquí: traer figura (preencuentro) y color (llegada) que aquí no tenga
+                fig_aqui, color_aqui = existente
+                if fig_otra and not fig_aqui:
+                    cur.execute("UPDATE participaciones SET figura = ? WHERE retiro_numero = ? AND miembro_id = ?",
+                                (fig_otra, p["retiro_numero"], destino_id))
+                    resumen["figuras"] += 1
+                elif fig_otra and fig_aqui and fig_otra != fig_aqui:
+                    resumen["choques"].append(f"{nombre}: figura {fig_aqui} aquí y {fig_otra} en el respaldo (se dejó {fig_aqui})")
+                color_otra = p.get("corillo_asignado") or ""
+                if color_otra in logic.COLORES and color_aqui not in logic.COLORES:
+                    cur.execute("UPDATE participaciones SET corillo_asignado = ? WHERE retiro_numero = ? AND miembro_id = ?",
+                                (color_otra, p["retiro_numero"], destino_id))
+                    hist = cur.execute("SELECT COALESCE(historial_morrales, '') FROM miembros WHERE id_unico = ?",
+                                       (destino_id,)).fetchone()[0]
+                    lista = [c for c in hist.split(",") if c.strip()]
+                    if color_otra not in lista:
+                        lista.append(color_otra)
+                    cur.execute("UPDATE miembros SET corillo = ?, historial_morrales = ? WHERE id_unico = ?",
+                                (logic.MAPA_NOMBRES_CORILLO[color_otra], ",".join(lista), destino_id))
+                    resumen["colores"] += 1
+                elif color_otra in logic.COLORES and color_aqui in logic.COLORES and color_otra != color_aqui:
+                    resumen["choques"].append(f"{nombre}: color {color_aqui} aquí y {color_otra} en el respaldo (se dejó {color_aqui})")
             # Encuentrista nuevo sin matrícula en el otro respaldo: matricular si su encuentro existe aquí
             num = m.get("encuentro_numero")
             if (es_nuevo and not participaciones

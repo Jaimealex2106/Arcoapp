@@ -25,6 +25,12 @@ MAPA_NOMBRES_CORILLO = {
 }
 OPCIONES_CORILLO = ["Por Asignar"] + list(MAPA_NOMBRES_CORILLO.values())
 
+# Preencuentro: cada figura equivale a un color/corrillo
+FIGURAS = ["Círculo", "Triángulo", "Cuadrado", "Rectángulo", "Rombo", "Estrella"]
+COLOR_DE_FIGURA = dict(zip(FIGURAS, COLORES))
+FIGURA_DE_COLOR = {c: f for f, c in COLOR_DE_FIGURA.items()}
+SIMBOLO_FIGURA = {"Círculo": "●", "Triángulo": "▲", "Cuadrado": "■", "Rectángulo": "▬", "Rombo": "◆", "Estrella": "★"}
+
 NOMBRES_SANTOS = {
     "Celeste": "SANTA MARÍA", "Rojo": "SAN FELIPE", "Amarillo": "SAN PABLO",
     "Café": "SAN PEDRO", "Verde": "SAN JOSÉ", "Blanco": "SAN JUAN",
@@ -708,7 +714,7 @@ def distribuir_corillos_automaticamente(retiro_numero):
             cur = conn.cursor()
             filas = cur.execute("""
                 SELECT p.miembro_id, m.nombre_completo, m.tutor, p.corillo_asignado, m.historial_morrales,
-                       m.fecha_nacimiento, m.edad, COALESCE(m.sexo, '')
+                       m.fecha_nacimiento, m.edad, COALESCE(m.sexo, ''), COALESCE(p.figura, '')
                 FROM participaciones p JOIN miembros m ON p.miembro_id = m.id_unico
                 WHERE p.retiro_numero = ? AND p.tipo_participacion = 'Encuentrista'
                 ORDER BY CAST(SUBSTR(p.miembro_id, 5) AS INTEGER)
@@ -718,12 +724,13 @@ def distribuir_corillos_automaticamente(retiro_numero):
 
             familias = {}
             edades_conocidas = []
-            for m_id, nombre, tutor, previo, hist, fnac, edad, sexo in filas:
+            for m_id, nombre, tutor, previo, hist, fnac, edad, sexo, figura in filas:
                 e = edad_de(fnac, edad)
                 if e is not None:
                     edades_conocidas.append(e)
                 familias.setdefault(_llave_familia(nombre, tutor), []).append(
-                    {"id": m_id, "previo": previo, "hist": hist, "edad": e, "sexo": sexo}
+                    {"id": m_id, "previo": previo, "hist": hist, "edad": e, "sexo": sexo,
+                     "fijo": COLOR_DE_FIGURA.get(figura)}
                 )
             edad_media = sum(edades_conocidas) / len(edades_conocidas) if edades_conocidas else 0
 
@@ -740,20 +747,8 @@ def distribuir_corillos_automaticamente(retiro_numero):
                 mismo_sexo = sum(por_sexo[color].get(g["sexo"], 0) for g in grupo if g["sexo"])
                 return desv_edad + mismo_sexo * 0.5
 
-            # Familias grandes primero; luego los demás alternando mayores y menores para emparejar edades
-            grupos = sorted(familias.values(), key=len, reverse=True)
-            grandes = [g for g in grupos if len(g) > 1]
-            solos = sorted([g for g in grupos if len(g) == 1], key=lambda g: (g[0]["edad"] is None, g[0]["edad"] or 0))
-            intercalados = []
-            while solos:
-                intercalados.append(solos.pop(-1))
-                if solos:
-                    intercalados.append(solos.pop(0))
-
-            for grupo in grandes + intercalados:
-                minimo = min(conteo.values())
-                candidatos = [c for c in COLORES if conteo[c] == minimo]
-                color = min(candidatos, key=lambda c: (costo(c, grupo), COLORES.index(c)))
+            # Quien vivió el preencuentro conserva el color de su figura (y su familia se va con él)
+            def aplicar(grupo, color):
                 for g in grupo:
                     conteo[color] += 1
                     if g["edad"] is not None:
@@ -775,10 +770,40 @@ def distribuir_corillos_automaticamente(retiro_numero):
                         (MAPA_NOMBRES_CORILLO[color], retiro_numero, ",".join(lista), g["id"]),
                     )
 
+            con_figura = 0
+            pendientes = {}
+            for llave, grupo in familias.items():
+                fijo = next((g["fijo"] for g in grupo if g["fijo"]), None)
+                if fijo:
+                    # Cada quien con figura conserva SU color; los hermanos sin figura se van con el primero
+                    for g in grupo:
+                        aplicar([g], g["fijo"] or fijo)
+                    con_figura += sum(1 for g in grupo if g["fijo"])
+                else:
+                    pendientes[llave] = grupo
+            familias = pendientes
+
+            # Familias grandes primero; luego los demás alternando mayores y menores para emparejar edades
+            grupos = sorted(familias.values(), key=len, reverse=True)
+            grandes = [g for g in grupos if len(g) > 1]
+            solos = sorted([g for g in grupos if len(g) == 1], key=lambda g: (g[0]["edad"] is None, g[0]["edad"] or 0))
+            intercalados = []
+            while solos:
+                intercalados.append(solos.pop(-1))
+                if solos:
+                    intercalados.append(solos.pop(0))
+
+            for grupo in grandes + intercalados:
+                minimo = min(conteo.values())
+                candidatos = [c for c in COLORES if conteo[c] == minimo]
+                color = min(candidatos, key=lambda c: (costo(c, grupo), COLORES.index(c)))
+                aplicar(grupo, color)
+
         resumen = ", ".join(
             f"{c}: {n}" + (f" (≈{suma_edad[c] / n_edad[c]:.0f} años)" if n_edad[c] else "") for c, n in conteo.items()
         )
-        return True, f"Encuentristas distribuidos → {resumen}."
+        extra = f" ({con_figura} conservaron el color de su figura del preencuentro)" if con_figura else ""
+        return True, f"Encuentristas distribuidos{extra} → {resumen}."
     except Exception as e:
         return False, f"Error en el algoritmo: {e}"
 
@@ -1139,7 +1164,8 @@ def preparar_importacion(registros):
         nuevos.append({
             "nombre_completo": nombre,
             "fecha_nac": fecha,
-            "edad": edad_de(fecha) or 0,
+            "edad": edad_de(fecha) or (int(str(r.get("edad")).split(".")[0])
+                                        if str(r.get("edad") or "").split(".")[0].isdigit() else 0),
             "sexo": r.get("sexo") or "",
             "corillo": MAPA_NOMBRES_CORILLO[color] if (tipo == "Servidor" and color) else "Por Asignar",
             "ocupacion": r.get("ocupacion_actual") or "",
@@ -1295,6 +1321,223 @@ def lista_morrales(retiro_numero, tipo):
         filas.append((color, nombre_bonito(nombre), rol or ""))
     filas.sort(key=lambda f: (orden[f[0]], not es_adulto(f[1]), _normalizar_nombre(f[1])))
     return filas
+
+
+# ==================== PREENCUENTRO (figuras) Y LLEGADA AL ENCUENTRO (colores) ====================
+#
+# Preencuentro: cada chico recibe una FIGURA (sin color todavía).
+# Día del encuentro: al llegar recibe el COLOR de su figura; si no vivió el preencuentro,
+# el color con menos encuentristas (o el de su familiar, si ya llegó).
+
+def conteo_figuras(retiro_numero):
+    conteo = {f: 0 for f in FIGURAS}
+    with conectar_bd() as conn:
+        for fig, n in conn.execute(
+            "SELECT figura, COUNT(*) FROM participaciones WHERE retiro_numero = ? AND COALESCE(figura, '') != '' "
+            "GROUP BY figura", (retiro_numero,)
+        ):
+            if fig in conteo:
+                conteo[fig] = n
+    return conteo
+
+
+def _orden_mesa(lista, mesa):
+    """Cada mesa empieza su rotación en un punto distinto (mesa 1: 1.ª, mesa 2: 3.ª, mesa 3: 5.ª…),
+    así lo que le "sobra" a una mesa compensa lo de las otras."""
+    inicio = ((int(mesa or 1) - 1) * 2) % len(lista)
+    return {x: (i - inicio) % len(lista) for i, x in enumerate(lista)}
+
+
+def figura_sugerida(retiro_numero, mis_figuras=None, mesa=1):
+    """Rotación: la figura con menos chicos (entre todas, o entre las marcadas)."""
+    opciones = mis_figuras or FIGURAS
+    conteo = conteo_figuras(retiro_numero)
+    orden = _orden_mesa(FIGURAS, mesa)
+    return min(opciones, key=lambda f: (conteo.get(f, 0), orden[f]))
+
+
+def _buscar(retiro_numero, texto, limite=12):
+    q = _normalizar_nombre(texto)
+    if len(q) < 2:
+        return []
+    with conectar_bd() as conn:
+        filas = conn.execute("""
+            SELECT m.id_unico, m.nombre_completo, COALESCE(m.telefono, ''), COALESCE(m.tutor, ''),
+                   COALESCE(p.figura, ''), COALESCE(NULLIF(p.corillo_asignado, ''), 'Por Asignar'),
+                   p.tipo_participacion, COALESCE(m.corillo, '')
+            FROM miembros m
+            LEFT JOIN participaciones p ON p.miembro_id = m.id_unico AND p.retiro_numero = ?
+            WHERE COALESCE(m.activo, 1) = 1
+        """, (retiro_numero,)).fetchall()
+    palabras = q.split()
+    resultado = []
+    for m_id, nombre, tel, tutor, fig, color, tipo, corillo in filas:
+        es_encuentrista = tipo == "Encuentrista" or (tipo is None and corillo in ("", "Por Asignar"))
+        if not es_encuentrista:
+            continue
+        n = _normalizar_nombre(nombre)
+        if all(p in n for p in palabras) or q in m_id.lower():
+            resultado.append((m_id, nombre, tel, tutor, fig, color if tipo else "Por Asignar"))
+    return resultado
+
+
+def buscar_para_preencuentro(retiro_numero, texto, limite=12):
+    """(id, nombre, teléfono, tutor, figura, color) — primero quienes aún no tienen figura."""
+    r = _buscar(retiro_numero, texto)
+    r.sort(key=lambda x: (bool(x[4]), _normalizar_nombre(x[1])))
+    return r[:limite]
+
+
+def buscar_para_llegada(retiro_numero, texto, limite=12):
+    """(id, nombre, teléfono, tutor, figura, color) — primero quienes aún no llegan."""
+    r = _buscar(retiro_numero, texto)
+    r.sort(key=lambda x: (x[5] in COLORES, _normalizar_nombre(x[1])))
+    return r[:limite]
+
+
+def _asegurar_matricula(retiro_numero, miembro_id):
+    with conectar_bd() as conn:
+        conn.execute("""
+            INSERT OR IGNORE INTO participaciones (retiro_numero, miembro_id, tipo_participacion, rol, corillo_asignado, figura)
+            VALUES (?, ?, 'Encuentrista', '', 'Por Asignar', '')
+        """, (retiro_numero, miembro_id))
+
+
+def asignar_figura(retiro_numero, miembro_id, figura):
+    """Preencuentro: guarda su figura (el color se da hasta que llegue al encuentro)."""
+    if figura not in COLOR_DE_FIGURA:
+        return False, "Figura no válida."
+    _asegurar_matricula(retiro_numero, miembro_id)
+    with conectar_bd() as conn:
+        conn.execute("UPDATE participaciones SET figura = ? WHERE retiro_numero = ? AND miembro_id = ?",
+                     (figura, retiro_numero, miembro_id))
+    return True, f"{SIMBOLO_FIGURA[figura]} {figura}"
+
+
+def quitar_figura(retiro_numero, miembro_id):
+    with conectar_bd() as conn:
+        conn.execute("UPDATE participaciones SET figura = '' WHERE retiro_numero = ? AND miembro_id = ?",
+                     (retiro_numero, miembro_id))
+    return True
+
+
+def lista_preencuentro(retiro_numero, figuras=None):
+    """[(id, nombre, figura, teléfono, tutor, tel. tutor)] de quienes tienen figura."""
+    with conectar_bd() as conn:
+        filas = conn.execute("""
+            SELECT m.id_unico, m.nombre_completo, p.figura, COALESCE(m.telefono, ''), COALESCE(m.tutor, ''),
+                   COALESCE(m.telefono_tutor, '')
+            FROM participaciones p JOIN miembros m ON m.id_unico = p.miembro_id
+            WHERE p.retiro_numero = ? AND COALESCE(p.figura, '') != ''
+        """, (retiro_numero,)).fetchall()
+    if figuras:
+        filas = [f for f in filas if f[2] in figuras]
+    orden = {f: i for i, f in enumerate(FIGURAS)}
+    return sorted(filas, key=lambda f: (orden.get(f[2], 99), _normalizar_nombre(f[1])))
+
+
+def _familiar_en(retiro_numero, miembro_id, filas_con_valor):
+    """Busca un familiar (mismo tutor o mismos apellidos) en filas [(id, nombre, valor)]."""
+    datos = obtener_miembro(miembro_id)
+    if not datos:
+        return None
+    llave = _llave_familia(datos["nombre_completo"], datos.get("tutor"))
+    if llave.startswith("solo:"):
+        return None
+    tutores = {}
+    with conectar_bd() as conn:
+        tutores = dict(conn.execute("SELECT id_unico, tutor FROM miembros").fetchall())
+    for m_id, nombre, valor in filas_con_valor:
+        if m_id != miembro_id and _llave_familia(nombre, tutores.get(m_id)) == llave:
+            return nombre, valor
+    return None
+
+
+def figura_de_familia(retiro_numero, miembro_id):
+    return _familiar_en(retiro_numero, miembro_id,
+                        [(m, n, f) for m, n, f, *_ in lista_preencuentro(retiro_numero)])
+
+
+# ---------- Día del encuentro ----------
+
+def lista_llegadas(retiro_numero):
+    """Encuentristas que ya llegaron (tienen color): [(id, nombre, color, figura, tutor, tel. tutor)]."""
+    with conectar_bd() as conn:
+        filas = conn.execute("""
+            SELECT m.id_unico, m.nombre_completo, p.corillo_asignado, COALESCE(p.figura, ''),
+                   COALESCE(m.tutor, ''), COALESCE(m.telefono_tutor, '')
+            FROM participaciones p JOIN miembros m ON m.id_unico = p.miembro_id
+            WHERE p.retiro_numero = ? AND p.tipo_participacion = 'Encuentrista'
+        """, (retiro_numero,)).fetchall()
+    orden = {c: i for i, c in enumerate(COLORES)}
+    filas = [f for f in filas if f[2] in COLORES]
+    return sorted(filas, key=lambda f: (orden[f[2]], _normalizar_nombre(f[1])))
+
+
+def conteo_llegadas(retiro_numero):
+    conteo = {c: 0 for c in COLORES}
+    for f in lista_llegadas(retiro_numero):
+        conteo[f[2]] += 1
+    return conteo
+
+
+def pendientes_de_llegar(retiro_numero):
+    with conectar_bd() as conn:
+        return conn.execute("""
+            SELECT COUNT(*) FROM participaciones WHERE retiro_numero = ? AND tipo_participacion = 'Encuentrista'
+              AND COALESCE(NULLIF(corillo_asignado, ''), 'Por Asignar') = 'Por Asignar'
+        """, (retiro_numero,)).fetchone()[0]
+
+
+def color_sugerido_llegada(retiro_numero, miembro_id, mesa=1):
+    """(color, motivo). Figura del preencuentro > color de un familiar que ya llegó > color con menos chicos."""
+    with conectar_bd() as conn:
+        fila = conn.execute("SELECT COALESCE(figura, '') FROM participaciones WHERE retiro_numero = ? AND miembro_id = ?",
+                            (retiro_numero, miembro_id)).fetchone()
+    figura = fila[0] if fila else ""
+    if figura in COLOR_DE_FIGURA:
+        return COLOR_DE_FIGURA[figura], f"por su figura {SIMBOLO_FIGURA[figura]} {figura}"
+    familiar = _familiar_en(retiro_numero, miembro_id, [(m, n, c) for m, n, c, *_ in lista_llegadas(retiro_numero)])
+    if familiar:
+        return familiar[1], f"igual que su familiar {familiar[0]}"
+    conteo = conteo_llegadas(retiro_numero)
+    orden = _orden_mesa(COLORES, mesa)
+    color = min(COLORES, key=lambda c: (conteo[c], orden[c]))
+    return color, "es el color con menos encuentristas"
+
+
+def marcar_llegada(retiro_numero, miembro_id, color=None, mesa=1):
+    """Llegó al encuentro: recibe su color (el sugerido si no se indica otro)."""
+    _asegurar_matricula(retiro_numero, miembro_id)
+    if color not in COLORES:
+        color, _ = color_sugerido_llegada(retiro_numero, miembro_id, mesa)
+    actualizar_corillo_individual(retiro_numero, miembro_id, color)
+    return color
+
+
+def deshacer_llegada(retiro_numero, miembro_id):
+    actualizar_corillo_individual(retiro_numero, miembro_id, "Por Asignar")
+
+
+def quitar_no_llegaron(retiro_numero):
+    """Al cerrar el registro del encuentro: quita a los encuentristas que nunca llegaron (siguen en el directorio)."""
+    with conectar_bd() as conn:
+        ids = [r[0] for r in conn.execute("""
+            SELECT miembro_id FROM participaciones WHERE retiro_numero = ? AND tipo_participacion = 'Encuentrista'
+              AND COALESCE(NULLIF(corillo_asignado, ''), 'Por Asignar') = 'Por Asignar'
+        """, (retiro_numero,))]
+    for m_id in ids:
+        eliminar_participante_retiro(retiro_numero, m_id)
+    return len(ids)
+
+
+def existe_nombre(nombre):
+    clave = _normalizar_nombre(nombre)
+    with conectar_bd() as conn:
+        for m_id, n in conn.execute("SELECT id_unico, nombre_completo FROM miembros"):
+            if _normalizar_nombre(n) == clave:
+                return m_id
+    return None
 
 
 # Compatibilidad con nombres anteriores

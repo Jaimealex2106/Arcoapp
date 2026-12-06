@@ -20,6 +20,7 @@ import database  # noqa: E402
 from views.activities_view import ActivitiesView  # noqa: E402
 from views.attendance_view import AttendanceView  # noqa: E402
 from views.members_view import MembersView  # noqa: E402
+from views.preencuentro_view import PreencuentroView  # noqa: E402
 from views.rubrics_view import RubricsView  # noqa: E402
 from views.shared import abrir_dialogo, cerrar_dialogo, es_web, mostrar_snackbar  # noqa: E402
 
@@ -61,12 +62,15 @@ def construir_app(page: ft.Page):
         vistas["rubrics"].cargar_tabla_rubricas_generales()
         vistas["rubrics"].actualizar_dropdown_miembros_especiales()
         refrescar_asistencia()
+        if "pre" in vistas:
+            vistas["pre"].refrescar_todo()
 
     vistas["attendance"] = AttendanceView(page, state, on_data_change=callback_attendance_changed)
     vistas["members"] = MembersView(page, state, on_data_change=callback_members_changed,
                                     on_db_replaced=callback_db_replaced)
     vistas["activities"] = ActivitiesView(page, on_activity_created=callback_activity_created)
     vistas["rubrics"] = RubricsView(page, on_data_change=callback_rubrics_changed)
+    vistas["pre"] = PreencuentroView(page, on_data_change=callback_members_changed)
 
     vistas["attendance"].actualizar_dropdown_actividades(recargar=True)
     vistas["members"].cargar_directorio_tabla()
@@ -144,13 +148,16 @@ def construir_app(page: ft.Page):
             vistas["members"].cargar_directorio_tabla()
             container_contenido.content = vistas["members"].view
         elif idx == 1:
+            vistas["pre"].refrescar_todo()
+            container_contenido.content = vistas["pre"].view
+        elif idx == 2:
             vistas["activities"].actualizar_dropdown_tipos_actividades()
             vistas["activities"].cargar_lista_actividades()
             container_contenido.content = vistas["activities"].view
-        elif idx == 2:
+        elif idx == 3:
             vistas["attendance"].actualizar_dropdown_actividades(recargar=True)
             container_contenido.content = vistas["attendance"].view
-        elif idx == 3:
+        elif idx == 4:
             vistas["rubrics"].cargar_tabla_rubricas_generales()
             vistas["rubrics"].actualizar_dropdown_miembros_especiales()
             container_contenido.content = vistas["rubrics"].view
@@ -161,6 +168,8 @@ def construir_app(page: ft.Page):
         destinations=[
             ft.NavigationBarDestination(icon=ft.Icons.PERSON_ADD_OUTLINED, selected_icon=ft.Icons.PERSON_ADD,
                                         label="Directorio"),
+            ft.NavigationBarDestination(icon=ft.Icons.CATEGORY_OUTLINED, selected_icon=ft.Icons.CATEGORY,
+                                        label="Preencuentro"),
             ft.NavigationBarDestination(icon=ft.Icons.EVENT_NOTE_OUTLINED, selected_icon=ft.Icons.EVENT_NOTE,
                                         label="Actividades"),
             ft.NavigationBarDestination(icon=ft.Icons.CHECK_BOX_OUTLINED, selected_icon=ft.Icons.CHECK_BOX,
