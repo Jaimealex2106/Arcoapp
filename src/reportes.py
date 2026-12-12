@@ -734,12 +734,11 @@ def _fecha_corta(fh, anio=False):
 
 _MED_ANCHO, _MED_ALTO = 792, 612          # carta horizontal
 _MED_FILAS = 15                            # renglones por hoja
-_MED_TOMAS = 6                             # casillas de toma por renglón
+_MED_TOMAS = 7                             # casillas de toma por renglón
 _MED_COLS = [  # (título, proporción)
-    ("N°", 0.028), ("Adolescente", 0.150), ("Corrillo", 0.062), ("Alergias", 0.090),
-    ("Medicamento · dosis · vía", 0.140), ("¿Cada cuánto?", 0.090), ("Cant.", 0.045),
-    ("Tutor: nombre, tel. y firma", 0.150), ("Tomas: hora e inicial de quien la dio", 0.185),
-    ("Devuelto", 0.060),
+    ("N°", 0.030), ("Adolescente", 0.170), ("Corrillo", 0.070), ("Alergias", 0.110),
+    ("Medicamento · dosis · vía", 0.170), ("¿Cada cuánto?", 0.110), ("Cant.", 0.060),
+    ("Tomas: hora e inicial de quien la dio", 0.230), ("Devuelto", 0.050),
 ]
 
 
@@ -760,9 +759,9 @@ def _pagina_formato_medicamentos(titulo_retiro, renglones, inicio=1, pagina=1, t
     t = f"{titulo_retiro} · Hoja {pagina} de {total_paginas}"
     lz.texto(ANCHO - mx - _ancho(t, 9), y, t, 9, False, gris)
     y -= 13
-    aviso = ("Con su firma, el padre, madre o tutor autoriza que los servidores resguarden y den el medicamento en la "
-             "dosis y horario indicados, y que en una emergencia se lleve al adolescente al médico avisándole de "
-             "inmediato. Entregar el medicamento en su empaque original y con el nombre del adolescente.")
+    aviso = ("Los servidores resguardan y dan el medicamento en la dosis y horario indicados por el tutor. Entregar "
+             "el medicamento en su empaque original y con el nombre del adolescente. En una emergencia se lleva al "
+             "adolescente al médico y se avisa de inmediato a su tutor.")
     for linea in _envolver_pdf(aviso, util, 7.5):
         lz.texto(mx, y, linea, 7.5, False, (60, 60, 60))
         y -= 9
@@ -813,7 +812,7 @@ def _pagina_formato_medicamentos(titulo_retiro, renglones, inicio=1, pagina=1, t
             lz.rect(x, y - alto, w, alto, borde=borde, grosor=0.5)
             if col == 0:
                 lz.centrado(x + w / 2, y - 18, str(inicio + i), 8, True, gris)
-            elif col == 8:   # casillas de tomas
+            elif col == 7:   # casillas de tomas
                 ancho_c = w / _MED_TOMAS
                 for k in range(1, _MED_TOMAS):
                     lz.rect(x + k * ancho_c, y - alto, 0.4, alto, relleno=borde)
@@ -825,14 +824,12 @@ def _pagina_formato_medicamentos(titulo_retiro, renglones, inicio=1, pagina=1, t
                         if dio:
                             iniciales = "".join(p[0] for p in dio.split()[:2]).upper()
                             lz.centrado(cx, y - 28, iniciales, 6.3, False, azul)
-            elif col == 9:   # devuelto
-                lz.rect(x + 4, y - 13, 8, 8, borde=(90, 90, 90), grosor=0.7)
-                lz.texto(x + 14, y - 12, "Sí", 7, False, gris)
+            elif col == 8:   # devuelto
+                lz.rect(x + w / 2 - 8, y - 15, 9, 9, borde=(90, 90, 90), grosor=0.7)
+                lz.texto(x + w / 2 + 3, y - 14, "Sí", 7, False, gris)
                 if r and r["devuelto"]:
-                    lz.texto(x + 5.3, y - 12, "X", 8, True, azul)
-                    lz.texto(x + 2.5, y - 24, _fecha_corta(r["fecha_devolucion"]), 6.3, False, azul)
-                else:
-                    lz.texto(x + 2.5, y - 26, "firma:", 6, False, gris)
+                    lz.texto(x + w / 2 - 6.6, y - 13.8, "X", 8, True, azul)
+                    lz.centrado(x + w / 2, y - 26, _fecha_corta(r["fecha_devolucion"])[:5], 6.3, False, azul)
             elif r:
                 color = r["color"] if r["color"] in logic.NOMBRES_SANTOS else ""
                 textos = {
@@ -843,7 +840,6 @@ def _pagina_formato_medicamentos(titulo_retiro, renglones, inicio=1, pagina=1, t
                     5: (medicamentos.texto_frecuencia(r),
                         f"1ª: {r['primera_toma'][11:16]}" if r.get("primera_toma") else ""),
                     6: (r["cantidad"], ""),
-                    7: (r["entrego"] or r["tutor"], r["tel_tutor"]),
                 }[col]
                 if col == 3 and r["salud"]:   # alergias en rojo, en dos renglones si no caben
                     lineas = _envolver_pdf(r["salud"], w - 5, 7, True)
