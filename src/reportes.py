@@ -140,22 +140,27 @@ def generar_xlsx_listas_encuentro(retiro_numero):
         titulo = (f"CORRILLO DE {logic.NOMBRES_SANTOS[color]} ({color.upper()})"
                   if color in logic.NOMBRES_SANTOS else "ENCUENTRISTAS SIN CORRILLO")
         fila = preparar_hoja(ws, titulo, f"{titulo_retiro} · {len(enc)} encuentristas · {len(serv)} servidores",
-                             ["No.", "Nombre", "Sexo", "Edad", "Dirección", "Teléfono", "Fecha Nac.", "Tutor"],
-                             color, [6, 32, 9, 7, 34, 15, 13, 24])
+                             ["No.", "Nombre", "Sexo", "Edad", "Dirección", "Teléfono", "Fecha Nac.", "Tutor",
+                              "Salud (alergias, medicamentos)", "Notas"],
+                             color, [6, 32, 9, 7, 34, 15, 13, 24, 30, 30])
         if serv:
             ws.cell(row=fila, column=1, value="Servidores: " + ", ".join(
                 f"{p[1]}{' (' + p[2] + ')' if p[2] else ''}" for p in sorted(serv, key=lambda p: p[1])))
-            ws.merge_cells(start_row=fila, start_column=1, end_row=fila, end_column=8)
+            ws.merge_cells(start_row=fila, start_column=1, end_row=fila, end_column=10)
             ws.cell(row=fila, column=1).font = Font(bold=True, color="374151")
             ws.cell(row=fila, column=1).alignment = Alignment(wrap_text=True, vertical="top")
             ws.row_dimensions[fila].height = 15 * (1 + len(serv) // 4)
             fila += 1
         relleno = _hex(_claro(COLOR_RGB[color][0], 0.85))
         with logic.conectar_bd() as conn:
-            sexos = dict(conn.execute("SELECT id_unico, COALESCE(sexo,'') FROM miembros").fetchall())
+            extra = {r[0]: r[1:] for r in conn.execute(
+                "SELECT id_unico, COALESCE(sexo,''), COALESCE(salud,''), COALESCE(notas,'') FROM miembros")}
         for i, e in enumerate(enc, start=1):
-            escribir_fila(ws, fila, [i, e[1], sexos.get(e[0], ""), edad(e), e[4], e[5], e[6], e[8]],
+            sexo, salud, notas = extra.get(e[0], ("", "", ""))
+            escribir_fila(ws, fila, [i, e[1], sexo, edad(e), e[4], e[5], e[6], e[8], salud, notas],
                           relleno if i % 2 == 0 else None)
+            if salud:
+                ws.cell(row=fila, column=9).font = Font(bold=True, color="B91C1C")
             fila += 1
 
     # --- Hoja Morrales (servidores y encuentristas por color) ---
@@ -201,7 +206,7 @@ COLUMNAS_PLANTILLA = [
     ("Sexo", "sexo", "Mujer / Hombre"),
     ("Teléfono", "telefono", ""),
     ("Tel. Emergencia", "telefono_emergencia", ""),
-    ("Tutor", "tutor", "Ayuda a mantener juntos a los hermanos"),
+    ("Tutor", "tutor", "Ayuda a separar a los hermanos en corrillos distintos"),
     ("Tel. Tutor", "telefono_tutor", ""),
     ("Dirección", "direccion", ""),
     ("Ocupación", "ocupacion_actual", "Estudiante, Empleado, Desempleado, Hogar, Otro"),
@@ -673,3 +678,258 @@ def generar_pdf_preencuentro(retiro_numero):
     resumen = " · ".join(f"{f}: {n}" for f, n in logic.conteo_figuras(retiro_numero).items())
     pdf = _pdf_tabla(f"Preencuentro — {_nombre_retiro(retiro_numero)}", resumen, secciones)
     return f"Preencuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf", pdf
+
+
+def generar_pdf_salud(retiro_numero):
+    """Salud (alergias, medicamentos) y notas de los encuentristas, por corrillo. None si no hay nada que listar."""
+    revision = logic.revision_final(retiro_numero)
+    if not revision["salud"]:
+        return None
+    secciones = []
+    for color in logic.COLORES:
+        filas_color = [x for x in revision["salud"] if x[0] == color]
+        if not filas_color:
+            continue
+        rgb, _ = COLOR_RGB[color]
+        filas = []
+        for n, (_c, nombre, salud, notas) in enumerate(filas_color, start=1):
+            filas.append({"valores": [n, logic.nombre_bonito(nombre), salud or "—", notas or "—"],
+                          "fondo": _claro(rgb, 0.8) if n % 2 == 0 else None})
+        secciones.append({
+            "titulo": f"{color} · {logic.NOMBRES_SANTOS[color].title()} ({len(filas)})",
+            "columnas": [("N°", 0.06, "c"), ("Encuentrista", 0.30, "i"), ("Salud", 0.32, "i"), ("Notas", 0.32, "i")],
+            "filas": filas,
+        })
+    datos = _pdf_tabla(f"{_nombre_retiro(retiro_numero)} — Salud y notas",
+                       "Para los servidores de cada corrillo. Información confidencial.", secciones)
+    return f"Salud_y_notas_Encuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf", datos
+
+
+# ============================================================
+# MEDICAMENTOS
+# ============================================================
+
+def _envolver_pdf(texto, ancho, tam, negrita=False):
+    lineas, actual = [], ""
+    for palabra in (texto or "").split():
+        prueba = (actual + " " + palabra).strip()
+        if _ancho(prueba, tam, negrita) <= ancho:
+            actual = prueba
+        else:
+            if actual:
+                lineas.append(actual)
+            actual = palabra
+    if actual:
+        lineas.append(actual)
+    return lineas
+
+
+def _fecha_corta(fh, anio=False):
+    """'2026-12-11 19:24' → '11/12 19:24' (o '11/12/2026' con anio=True)."""
+    fh = fh or ""
+    if len(fh) < 10:
+        return ""
+    return f"{fh[8:10]}/{fh[5:7]}/{fh[:4]}" if anio else f"{fh[8:10]}/{fh[5:7]} {fh[11:16]}".strip()
+
+
+def _pagina_formato_medicamentos(titulo_retiro, persona=None, meds=None):
+    """Una hoja carta del formato. persona: dict de medicamentos.lista() (o None = en blanco)."""
+    import medicamentos
+    ANCHO, ALTO, mx = 612, 792, 36
+    util = ANCHO - 2 * mx
+    lz = _Lienzo()
+    gris, borde, oscuro = (110, 110, 110), (170, 170, 170), (30, 41, 59)
+    tinta_dato = (20, 60, 160)
+    meds = meds or []
+
+    # Franja arcoíris y título
+    seg = ANCHO / len(logic.COLORES)
+    for i, c in enumerate(logic.COLORES):
+        lz.rect(i * seg, ALTO - 10, seg, 10, relleno=COLOR_RGB[c][0])
+    y = ALTO - 38
+    lz.centrado(ANCHO / 2, y, "FORMATO DE RECEPCIÓN DE MEDICAMENTOS", 15, True, oscuro)
+    y -= 15
+    lz.centrado(ANCHO / 2, y, f"{titulo_retiro} · Sistema Arcoíris", 9, False, gris)
+    y -= 14
+
+    def seccion(texto):
+        nonlocal y
+        y -= 6
+        lz.rect(mx, y - 15, util, 15, relleno=oscuro)
+        lz.texto(mx + 6, y - 11, texto, 9.5, True, (255, 255, 255))
+        y -= 21
+
+    def campo(x, ancho, etiqueta, valor="", alto=23):
+        """Etiqueta pequeña arriba a la izquierda y raya para escribir; el dato (si hay) en azul."""
+        lz.texto(x, y - 8, etiqueta, 7, True, gris)
+        lz.rect(x, y - alto, ancho - 8, 0.6, relleno=borde)
+        if valor:
+            t, tam = _ajustar(str(valor), ancho - 12, 10, False)
+            lz.texto(x + 2, y - alto + 4, t, tam, False, tinta_dato)
+
+    def casilla(x, yy, marcada=False):
+        lz.rect(x, yy, 8, 8, borde=(90, 90, 90), grosor=0.8)
+        if marcada:
+            lz.texto(x + 1.2, yy + 1, "X", 8, True, tinta_dato)
+
+    def tabla(columnas, filas, n_filas, alto_fila=20):
+        nonlocal y
+        x = mx
+        lz.rect(mx, y - 16, util, 16, relleno=(226, 232, 240), borde=borde, grosor=0.5)
+        for nombre, prop in columnas:
+            w = util * prop
+            t, tam = _ajustar(nombre, w - 4, 7.5, True)
+            lz.centrado(x + w / 2, y - 11, t, tam, True, oscuro)
+            x += w
+        y -= 16
+        for i in range(n_filas):
+            valores = filas[i] if i < len(filas) else [""] * len(columnas)
+            x = mx
+            for (nombre, prop), v in zip(columnas, valores):
+                w = util * prop
+                lz.rect(x, y - alto_fila, w, alto_fila, borde=borde, grosor=0.5)
+                if v:
+                    t, tam = _ajustar(str(v), w - 6, 8.5, False)
+                    lz.texto(x + 3, y - alto_fila + 6, t, tam, False, tinta_dato)
+                x += w
+            y -= alto_fila
+
+    p = persona or {}
+    # 1. Datos del adolescente
+    seccion("1. DATOS DEL ADOLESCENTE")
+    campo(mx, util * 0.78, "Nombre completo", p.get("nombre", ""))
+    campo(mx + util * 0.78, util * 0.22, "Edad", p.get("edad") or "")
+    y -= 28
+    color = p.get("color", "")
+    corrillo = f"{color} ({logic.NOMBRES_SANTOS[color].title()})" if color in logic.NOMBRES_SANTOS else ""
+    campo(mx, util * 0.30, "Corrillo / color de morral", corrillo)
+    campo(mx + util * 0.30, util * 0.70, "Nombre del tutor", p.get("tutor", ""))
+    y -= 28
+    campo(mx, util * 0.5, "Teléfono del tutor", p.get("tel_tutor", ""))
+    campo(mx + util * 0.5, util * 0.5, "Teléfono de emergencia (otra persona)", p.get("tel_emergencia", ""))
+    y -= 30
+    salud = p.get("salud", "")
+    lz.texto(mx, y - 8, "¿Es alérgico(a) a algún medicamento o alimento?", 8, True, oscuro)
+    casilla(mx + 205, y - 9, False)
+    lz.texto(mx + 216, y - 8, "No", 8)
+    casilla(mx + 236, y - 9, bool(salud))
+    lz.texto(mx + 247, y - 8, "Sí, ¿a qué?", 8)
+    lz.rect(mx + 295, y - 10, util - 303, 0.6, relleno=borde)
+    if salud:
+        t, tam = _ajustar(salud, util - 310, 9.5, False)
+        lz.texto(mx + 298, y - 7, t, tam, False, tinta_dato)
+    y -= 20
+    motivos = "; ".join(dict.fromkeys(m["motivo"] for m in meds if m.get("motivo")))
+    campo(mx, util, "Padecimiento o motivo del tratamiento", motivos)
+    y -= 24
+
+    # 2. Medicamentos
+    seccion("2. MEDICAMENTOS QUE SE ENTREGAN (en su empaque original y con el nombre del adolescente)")
+    cols = [("Medicamento (nombre y mg)", 0.22), ("Dosis", 0.12), ("Vía", 0.10), ("¿Cada cuánto? / horario", 0.18),
+            ("Primera toma", 0.10), ("Cantidad", 0.11), ("Indicaciones", 0.17)]
+    filas = []
+    for m in meds:
+        cada = medicamentos.texto_frecuencia(m)
+        primera = m.get("primera_toma", "")[11:] if m.get("primera_toma") else ""
+        filas.append([m.get("medicamento", ""), m.get("dosis", ""), (m.get("via", "") or "").split(" (")[0], cada,
+                      primera, m.get("cantidad", ""), m.get("indicaciones", "")])
+    tabla(cols, filas, max(4, len(filas)), 20)
+
+    # 3. Control de tomas
+    seccion("3. CONTROL DE TOMAS (lo llena el servidor cada vez que da el medicamento)")
+    tomas = []
+    for m in meds:
+        for fh, dio in m.get("tomas", []):
+            tomas.append((fh, m.get("medicamento", ""), m.get("dosis", ""), dio))
+    tomas.sort()
+    filas_t = [[fh[8:10] + "/" + fh[5:7], fh[11:16], med, dosis, dio, ""] for fh, med, dosis, dio in tomas]
+    tabla([("Fecha", 0.10), ("Hora", 0.09), ("Medicamento", 0.27), ("Dosis", 0.14), ("Lo dio (nombre)", 0.24),
+           ("Firma", 0.16)], filas_t, max(8, len(filas_t)), 17)
+
+    # 4. Autorización
+    seccion("4. AUTORIZACIÓN DEL PADRE, MADRE O TUTOR")
+    texto = ("Autorizo al equipo de servidores del encuentro a resguardar y dar a mi hijo(a) los medicamentos "
+             "descritos en este formato, en la dosis y horario indicados. Declaro que la información es correcta y "
+             "que avisaré de cualquier cambio. En caso de emergencia autorizo que se le lleve al servicio médico más "
+             "cercano y que se me avise de inmediato.")
+    for linea in _envolver_pdf(texto, util, 8.5):
+        lz.texto(mx, y - 9, linea, 8.5, False, (40, 40, 40))
+        y -= 11
+    y -= 18
+    campo(mx, util * 0.62, "Nombre y firma del padre, madre o tutor", p.get("entrego", ""), 24)
+    campo(mx + util * 0.62, util * 0.38, "Fecha", _fecha_corta(p.get("fecha_recepcion", ""), anio=True), 24)
+    y -= 34
+
+    # 5. Recepción y devolución
+    seccion("5. RECEPCIÓN Y DEVOLUCIÓN")
+    mitad = util / 2
+    lz.texto(mx, y - 9, "RECIBIÓ (servidor)", 8, True, oscuro)
+    lz.texto(mx + mitad + 6, y - 9, "DEVOLUCIÓN AL TUTOR AL TERMINAR", 8, True, oscuro)
+    y -= 12
+    campo(mx, mitad, "Nombre", p.get("recibio", ""))
+    devuelto = bool(meds) and all(m.get("devuelto") for m in meds)
+    casilla(mx + mitad + 6, y - 15, devuelto)
+    lz.texto(mx + mitad + 18, y - 14, "Se devolvió el medicamento sobrante", 8)
+    y -= 26
+    campo(mx, mitad * 0.55, "Firma")
+    campo(mx + mitad * 0.55, mitad * 0.45, "Fecha y hora", _fecha_corta(p.get("fecha_recepcion", "")))
+    fdev = next((m.get("fecha_devolucion") for m in meds if m.get("fecha_devolucion")), "")
+    campo(mx + mitad + 6, mitad * 0.5, "Firma del tutor")
+    campo(mx + mitad * 1.5, mitad * 0.5, "Fecha y hora", _fecha_corta(fdev))
+    y -= 30
+    lz.centrado(ANCHO / 2, 22, "Información confidencial · Uso exclusivo del equipo de servidores del encuentro.",
+                7.5, False, gris)
+    return lz.contenido()
+
+
+def generar_pdf_formato_medicamentos(retiro_numero=None, copias=1):
+    """Formato en blanco para imprimir (una hoja por adolescente)."""
+    titulo = _nombre_retiro(retiro_numero) if retiro_numero else "Encuentro Arcoíris"
+    paginas = [_pagina_formato_medicamentos(titulo) for _ in range(max(1, copias))]
+    sufijo = f"_Encuentro_{retiro_numero}" if retiro_numero else ""
+    return f"Formato_medicamentos{sufijo}.pdf", _escribir_pdf(paginas, 612, 792)
+
+
+def generar_pdf_formatos_llenos(retiro_numero):
+    """Un formato por adolescente con lo que ya se registró en la app (para firmar y archivar)."""
+    import medicamentos
+    por_persona = {}
+    for m in medicamentos.lista(retiro_numero):
+        por_persona.setdefault(m["miembro_id"], []).append(m)
+    if not por_persona:
+        return None
+    titulo = _nombre_retiro(retiro_numero)
+    paginas = [_pagina_formato_medicamentos(titulo, meds[0], meds) for meds in por_persona.values()]
+    return (f"Formatos_medicamentos_Encuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf",
+            _escribir_pdf(paginas, 612, 792))
+
+
+def generar_pdf_control_medicamentos(retiro_numero):
+    """Lista por corrillo: quién toma qué, cada cuánto, última y próxima toma."""
+    import medicamentos
+    meds = medicamentos.lista(retiro_numero)
+    if not meds:
+        return None
+    secciones = []
+    for color in logic.COLORES + ["Por Asignar"]:
+        grupo = [m for m in meds if m["color"] == color]
+        if not grupo:
+            continue
+        rgb = COLOR_RGB.get(color, ((200, 200, 200), True))[0]
+        filas = []
+        for n, m in enumerate(grupo, start=1):
+            ultima = medicamentos.texto_toma(m["tomas"][-1][0]) if m["tomas"] else "—"
+            prox = "Devuelto" if m["devuelto"] else (medicamentos.texto_hora(m["proxima"]) if m["proxima"]
+                                                      else ("Si lo necesita" if m["estado"] == "si_necesita" else "—"))
+            filas.append({"valores": [n, logic.nombre_bonito(m["nombre"]), f"{m['medicamento']} {m['dosis']}".strip(),
+                                      medicamentos.texto_frecuencia(m),
+                                      m["salud"] or "—", ultima, prox],
+                          "fondo": _claro(rgb, 0.8) if n % 2 == 0 else None})
+        titulo = (f"{color} · {logic.NOMBRES_SANTOS[color].title()}" if color in logic.NOMBRES_SANTOS
+                  else "Sin corrillo") + f" ({len(grupo)})"
+        secciones.append({"titulo": titulo, "filas": filas, "columnas": [
+            ("N°", 0.05, "c"), ("Nombre", 0.22, "i"), ("Medicamento y dosis", 0.19, "i"), ("¿Cada cuánto?", 0.16, "i"),
+            ("Alergias / salud", 0.14, "i"), ("Última toma", 0.12, "c"), ("Próxima", 0.12, "c")]})
+    datos = _pdf_tabla(f"{_nombre_retiro(retiro_numero)} — Control de medicamentos",
+                       f"Generado el {datetime.now():%d/%m/%Y %H:%M} · Información confidencial", secciones)
+    return f"Control_medicamentos_Encuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf", datos

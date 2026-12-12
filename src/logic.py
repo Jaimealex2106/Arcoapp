@@ -268,7 +268,7 @@ def suma_porcentajes_rubrica(rubrica_id):
 CAMPOS_MIEMBRO = [
     "nombre_completo", "fecha_nacimiento", "edad", "corillo", "ocupacion_actual", "grado_estudio",
     "direccion", "telefono", "telefono_emergencia", "tutor", "telefono_tutor", "encuentro_numero",
-    "rubrica_id", "historial_morrales", "activo", "sexo",
+    "rubrica_id", "historial_morrales", "activo", "sexo", "salud", "notas",
 ]
 SEXOS = ["Mujer", "Hombre"]
 
@@ -693,6 +693,41 @@ def _llave_familia(nombre, tutor):
     return "apellidos:" + " ".join(partes[-2:]) if len(partes) >= 3 else "solo:" + (nombre or "").strip().lower()
 
 
+def _llaves_familia(nombre, tutor):
+    """Un chico es familiar de otro si comparten tutor O los dos apellidos."""
+    llaves = []
+    t = _normalizar_nombre(tutor)
+    if len(t) > 3 and t not in _TUTORES_GENERICOS and (tutor or "").strip().lower() not in _TUTORES_GENERICOS:
+        llaves.append("tutor:" + t)
+    partes = _normalizar_nombre(nombre).split()
+    if len(partes) >= 3:
+        llaves.append("apellidos:" + " ".join(partes[-2:]))
+    return llaves
+
+
+def _grupos_familia(personas):
+    """personas: [(id, nombre, tutor)] → {id: id_de_su_familia}. Une por tutor o por apellidos."""
+    padre = {}
+
+    def raiz(x):
+        while padre[x] != x:
+            padre[x] = padre[padre[x]]
+            x = padre[x]
+        return x
+
+    primero = {}
+    for m_id, nombre, tutor in personas:
+        padre.setdefault(m_id, m_id)
+        for llave in _llaves_familia(nombre, tutor):
+            if llave in primero:
+                a, b = raiz(m_id), raiz(primero[llave])
+                if a != b:
+                    padre[a] = b
+            else:
+                primero[llave] = m_id
+    return {m: raiz(m) for m in padre}
+
+
 def edad_de(fecha_nacimiento, edad_guardada=None):
     """Edad calculada a hoy desde la fecha de nacimiento; si no hay fecha, la edad guardada."""
     try:
@@ -707,8 +742,9 @@ def edad_de(fecha_nacimiento, edad_guardada=None):
 
 
 def distribuir_corillos_automaticamente(retiro_numero):
-    """Encuentristas: familias juntas, mismo número por color y, dentro de eso,
-    edades y sexos lo más parejos posible. Repetible sin ensuciar el historial."""
+    """Encuentristas: los familiares NUNCA en el mismo color, mismo número por color y, dentro de eso,
+    edades y sexos lo más parejos posible. Quien vivió el preencuentro conserva el color de su figura
+    (salvo que un familiar ya tenga ese color). Repetible sin ensuciar el historial."""
     try:
         with conectar_bd() as conn:
             cur = conn.cursor()
@@ -722,88 +758,92 @@ def distribuir_corillos_automaticamente(retiro_numero):
             if not filas:
                 return False, "No hay encuentristas registrados en este encuentro."
 
-            familias = {}
+            grupo_de = _grupos_familia([(f[0], f[1], f[2]) for f in filas])
+            personas = []
             edades_conocidas = []
             for m_id, nombre, tutor, previo, hist, fnac, edad, sexo, figura in filas:
                 e = edad_de(fnac, edad)
                 if e is not None:
                     edades_conocidas.append(e)
-                familias.setdefault(_llave_familia(nombre, tutor), []).append(
-                    {"id": m_id, "previo": previo, "hist": hist, "edad": e, "sexo": sexo,
-                     "fijo": COLOR_DE_FIGURA.get(figura)}
-                )
+                personas.append({"id": m_id, "previo": previo, "hist": hist, "edad": e, "sexo": sexo,
+                                 "fijo": COLOR_DE_FIGURA.get(figura), "fam": grupo_de[m_id]})
             edad_media = sum(edades_conocidas) / len(edades_conocidas) if edades_conocidas else 0
+            tam_familia = {}
+            for p in personas:
+                tam_familia[p["fam"]] = tam_familia.get(p["fam"], 0) + 1
 
             conteo = {c: 0 for c in COLORES}
             suma_edad = {c: 0.0 for c in COLORES}
             n_edad = {c: 0 for c in COLORES}
             por_sexo = {c: {} for c in COLORES}
+            colores_familia = {}
 
-            def costo(color, grupo):
+            def costo(color, p):
                 """Menor es mejor: qué tanto se aleja el color de la edad media y cuántos del mismo sexo ya tiene."""
-                edades = [g["edad"] for g in grupo if g["edad"] is not None]
-                total_n = n_edad[color] + len(edades)
-                desv_edad = abs((suma_edad[color] + sum(edades)) / total_n - edad_media) if total_n else 0
-                mismo_sexo = sum(por_sexo[color].get(g["sexo"], 0) for g in grupo if g["sexo"])
+                total_n = n_edad[color] + (1 if p["edad"] is not None else 0)
+                suma = suma_edad[color] + (p["edad"] or 0)
+                desv_edad = abs(suma / total_n - edad_media) if total_n else 0
+                mismo_sexo = por_sexo[color].get(p["sexo"], 0) if p["sexo"] else 0
                 return desv_edad + mismo_sexo * 0.5
 
-            # Quien vivió el preencuentro conserva el color de su figura (y su familia se va con él)
-            def aplicar(grupo, color):
-                for g in grupo:
-                    conteo[color] += 1
-                    if g["edad"] is not None:
-                        suma_edad[color] += g["edad"]
-                        n_edad[color] += 1
-                    if g["sexo"]:
-                        por_sexo[color][g["sexo"]] = por_sexo[color].get(g["sexo"], 0) + 1
-                    lista = _lista_historial(g["hist"])
-                    if g["previo"] in COLORES and lista and lista[-1] == g["previo"]:
-                        lista.pop()
-                    if color not in lista:
-                        lista.append(color)
-                    cur.execute(
-                        "UPDATE participaciones SET corillo_asignado = ? WHERE retiro_numero = ? AND miembro_id = ?",
-                        (color, retiro_numero, g["id"]),
-                    )
-                    cur.execute(
-                        "UPDATE miembros SET corillo = ?, encuentro_numero = ?, historial_morrales = ? WHERE id_unico = ?",
-                        (MAPA_NOMBRES_CORILLO[color], retiro_numero, ",".join(lista), g["id"]),
-                    )
+            def aplicar(p, color):
+                conteo[color] += 1
+                colores_familia.setdefault(p["fam"], set()).add(color)
+                if p["edad"] is not None:
+                    suma_edad[color] += p["edad"]
+                    n_edad[color] += 1
+                if p["sexo"]:
+                    por_sexo[color][p["sexo"]] = por_sexo[color].get(p["sexo"], 0) + 1
+                lista = _lista_historial(p["hist"])
+                if p["previo"] in COLORES and lista and lista[-1] == p["previo"]:
+                    lista.pop()
+                if color not in lista:
+                    lista.append(color)
+                cur.execute(
+                    "UPDATE participaciones SET corillo_asignado = ? WHERE retiro_numero = ? AND miembro_id = ?",
+                    (color, retiro_numero, p["id"]),
+                )
+                cur.execute(
+                    "UPDATE miembros SET corillo = ?, encuentro_numero = ?, historial_morrales = ? WHERE id_unico = ?",
+                    (MAPA_NOMBRES_CORILLO[color], retiro_numero, ",".join(lista), p["id"]),
+                )
 
-            con_figura = 0
-            pendientes = {}
-            for llave, grupo in familias.items():
-                fijo = next((g["fijo"] for g in grupo if g["fijo"]), None)
-                if fijo:
-                    # Cada quien con figura conserva SU color; los hermanos sin figura se van con el primero
-                    for g in grupo:
-                        aplicar([g], g["fijo"] or fijo)
-                    con_figura += sum(1 for g in grupo if g["fijo"])
+            # 1) Quien vivió el preencuentro conserva el color de su figura, si ningún familiar lo tiene ya
+            con_figura, movidos, pendientes = 0, 0, []
+            for p in personas:
+                if p["fijo"] and p["fijo"] not in colores_familia.get(p["fam"], set()):
+                    aplicar(p, p["fijo"])
+                    con_figura += 1
                 else:
-                    pendientes[llave] = grupo
-            familias = pendientes
+                    movidos += 1 if p["fijo"] else 0
+                    pendientes.append(p)
 
-            # Familias grandes primero; luego los demás alternando mayores y menores para emparejar edades
-            grupos = sorted(familias.values(), key=len, reverse=True)
-            grandes = [g for g in grupos if len(g) > 1]
-            solos = sorted([g for g in grupos if len(g) == 1], key=lambda g: (g[0]["edad"] is None, g[0]["edad"] or 0))
+            # 2) Familias grandes primero (son las más difíciles de separar); luego los demás
+            #    alternando mayores y menores para emparejar edades
+            en_familia = sorted([p for p in pendientes if tam_familia[p["fam"]] > 1],
+                                key=lambda p: (-tam_familia[p["fam"]], p["fam"]))
+            solos = sorted([p for p in pendientes if tam_familia[p["fam"]] == 1],
+                           key=lambda p: (p["edad"] is None, p["edad"] or 0))
             intercalados = []
             while solos:
                 intercalados.append(solos.pop(-1))
                 if solos:
                     intercalados.append(solos.pop(0))
 
-            for grupo in grandes + intercalados:
-                minimo = min(conteo.values())
-                candidatos = [c for c in COLORES if conteo[c] == minimo]
-                color = min(candidatos, key=lambda c: (costo(c, grupo), COLORES.index(c)))
-                aplicar(grupo, color)
+            for p in en_familia + intercalados:
+                ocupados = colores_familia.get(p["fam"], set())
+                permitidos = [c for c in COLORES if c not in ocupados] or list(COLORES)
+                minimo = min(conteo[c] for c in permitidos)
+                candidatos = [c for c in permitidos if conteo[c] == minimo]
+                aplicar(p, min(candidatos, key=lambda c: (costo(c, p), COLORES.index(c))))
 
         resumen = ", ".join(
             f"{c}: {n}" + (f" (≈{suma_edad[c] / n_edad[c]:.0f} años)" if n_edad[c] else "") for c, n in conteo.items()
         )
         extra = f" ({con_figura} conservaron el color de su figura del preencuentro)" if con_figura else ""
-        return True, f"Encuentristas distribuidos{extra} → {resumen}."
+        if movidos:
+            extra += f" ({movidos} cambiaron de color para no quedar con un familiar)"
+        return True, f"Encuentristas distribuidos, familias separadas{extra} → {resumen}."
     except Exception as e:
         return False, f"Error en el algoritmo: {e}"
 
@@ -1327,7 +1367,8 @@ def lista_morrales(retiro_numero, tipo):
 #
 # Preencuentro: cada chico recibe una FIGURA (sin color todavía).
 # Día del encuentro: al llegar recibe el COLOR de su figura; si no vivió el preencuentro,
-# el color con menos encuentristas (o el de su familiar, si ya llegó).
+# el color con menos encuentristas. Los familiares (mismo tutor o mismos apellidos) NUNCA
+# quedan en la misma figura ni en el mismo color.
 
 def conteo_figuras(retiro_numero):
     conteo = {f: 0 for f in FIGURAS}
@@ -1348,12 +1389,65 @@ def _orden_mesa(lista, mesa):
     return {x: (i - inicio) % len(lista) for i, x in enumerate(lista)}
 
 
-def figura_sugerida(retiro_numero, mis_figuras=None, mesa=1):
-    """Rotación: la figura con menos chicos (entre todas, o entre las marcadas)."""
-    opciones = mis_figuras or FIGURAS
+def _encuentristas_del_retiro(retiro_numero):
+    """[(id, nombre, tutor, figura, color)] de los encuentristas inscritos (color '' si aún no llega)."""
+    with conectar_bd() as conn:
+        filas = conn.execute("""
+            SELECT m.id_unico, m.nombre_completo, COALESCE(m.tutor, ''), COALESCE(p.figura, ''),
+                   COALESCE(p.corillo_asignado, '')
+            FROM participaciones p JOIN miembros m ON m.id_unico = p.miembro_id
+            WHERE p.retiro_numero = ? AND p.tipo_participacion = 'Encuentrista'
+        """, (retiro_numero,)).fetchall()
+    return [(a, b, c, d, e if e in COLORES else "") for a, b, c, d, e in filas]
+
+
+def familiares_en_encuentro(retiro_numero, miembro_id):
+    """Familiares inscritos en el encuentro: [(id, nombre, figura, color)]."""
+    filas = _encuentristas_del_retiro(retiro_numero)
+    personas = [(f[0], f[1], f[2]) for f in filas]
+    if miembro_id not in {f[0] for f in filas}:
+        datos = obtener_miembro(miembro_id)
+        if not datos:
+            return []
+        personas.append((miembro_id, datos["nombre_completo"], datos.get("tutor")))
+    grupo = _grupos_familia(personas)
+    return [(f[0], f[1], f[3], f[4]) for f in filas if f[0] != miembro_id and grupo[f[0]] == grupo[miembro_id]]
+
+
+def _figuras_ocupadas_por_familia(familia):
+    """Figuras que el chico NO debe recibir: la de cada familiar y la que corresponde al color de los que ya llegaron."""
+    ocupadas = {fig for _, _, fig, _ in familia if fig}
+    ocupadas |= {FIGURA_DE_COLOR[c] for _, _, _, c in familia if c}
+    return ocupadas
+
+
+def figura_sugerida(retiro_numero, mis_figuras=None, mesa=1, miembro_id=None):
+    """Rotación: la figura con menos chicos (entre todas, o entre las marcadas),
+    nunca la de un familiar (para que no queden en el mismo corrillo)."""
+    opciones = list(mis_figuras or FIGURAS)
+    if miembro_id:
+        ocupadas = _figuras_ocupadas_por_familia(familiares_en_encuentro(retiro_numero, miembro_id))
+        opciones = ([f for f in opciones if f not in ocupadas] or [f for f in FIGURAS if f not in ocupadas]
+                    or opciones)
     conteo = conteo_figuras(retiro_numero)
     orden = _orden_mesa(FIGURAS, mesa)
     return min(opciones, key=lambda f: (conteo.get(f, 0), orden[f]))
+
+
+def familiar_con_figura(retiro_numero, miembro_id, figura):
+    """Nombre del familiar que ya tiene esa figura (o el color de esa figura), o None."""
+    for _, nombre, fig, color in familiares_en_encuentro(retiro_numero, miembro_id):
+        if fig == figura or (color and color == COLOR_DE_FIGURA.get(figura)):
+            return nombre
+    return None
+
+
+def familiar_con_color(retiro_numero, miembro_id, color):
+    """Nombre del familiar que ya llegó con ese color, o None."""
+    for _, nombre, _, c in familiares_en_encuentro(retiro_numero, miembro_id):
+        if c and c == color:
+            return nombre
+    return None
 
 
 def _buscar(retiro_numero, texto, limite=12):
@@ -1436,26 +1530,12 @@ def lista_preencuentro(retiro_numero, figuras=None):
     return sorted(filas, key=lambda f: (orden.get(f[2], 99), _normalizar_nombre(f[1])))
 
 
-def _familiar_en(retiro_numero, miembro_id, filas_con_valor):
-    """Busca un familiar (mismo tutor o mismos apellidos) en filas [(id, nombre, valor)]."""
-    datos = obtener_miembro(miembro_id)
-    if not datos:
-        return None
-    llave = _llave_familia(datos["nombre_completo"], datos.get("tutor"))
-    if llave.startswith("solo:"):
-        return None
-    tutores = {}
-    with conectar_bd() as conn:
-        tutores = dict(conn.execute("SELECT id_unico, tutor FROM miembros").fetchall())
-    for m_id, nombre, valor in filas_con_valor:
-        if m_id != miembro_id and _llave_familia(nombre, tutores.get(m_id)) == llave:
-            return nombre, valor
-    return None
-
-
 def figura_de_familia(retiro_numero, miembro_id):
-    return _familiar_en(retiro_numero, miembro_id,
-                        [(m, n, f) for m, n, f, *_ in lista_preencuentro(retiro_numero)])
+    """(nombre, figura) del primer familiar con figura, o None."""
+    for _, nombre, fig, _ in familiares_en_encuentro(retiro_numero, miembro_id):
+        if fig:
+            return nombre, fig
+    return None
 
 
 # ---------- Día del encuentro ----------
@@ -1490,19 +1570,28 @@ def pendientes_de_llegar(retiro_numero):
 
 
 def color_sugerido_llegada(retiro_numero, miembro_id, mesa=1):
-    """(color, motivo). Figura del preencuentro > color de un familiar que ya llegó > color con menos chicos."""
+    """(color, motivo). El color de su figura del preencuentro; si un familiar ya tiene ese color
+    (o no vivió el preencuentro), el color con menos chicos que no tenga ningún familiar suyo."""
     with conectar_bd() as conn:
         fila = conn.execute("SELECT COALESCE(figura, '') FROM participaciones WHERE retiro_numero = ? AND miembro_id = ?",
                             (retiro_numero, miembro_id)).fetchone()
     figura = fila[0] if fila else ""
-    if figura in COLOR_DE_FIGURA:
+    familia = familiares_en_encuentro(retiro_numero, miembro_id)
+    ocupados = {c: n for _, n, _, c in familia if c}           # color → familiar que ya llegó
+    reservados = {COLOR_DE_FIGURA[f] for _, _, f, c in familia if f and not c}  # familiares que aún no llegan
+    if figura in COLOR_DE_FIGURA and COLOR_DE_FIGURA[figura] not in ocupados:
         return COLOR_DE_FIGURA[figura], f"por su figura {SIMBOLO_FIGURA[figura]} {figura}"
-    familiar = _familiar_en(retiro_numero, miembro_id, [(m, n, c) for m, n, c, *_ in lista_llegadas(retiro_numero)])
-    if familiar:
-        return familiar[1], f"igual que su familiar {familiar[0]}"
     conteo = conteo_llegadas(retiro_numero)
     orden = _orden_mesa(COLORES, mesa)
-    color = min(COLORES, key=lambda c: (conteo[c], orden[c]))
+    candidatos = ([c for c in COLORES if c not in ocupados and c not in reservados]
+                  or [c for c in COLORES if c not in ocupados] or list(COLORES))
+    color = min(candidatos, key=lambda c: (conteo[c], orden[c]))
+    if figura in COLOR_DE_FIGURA:
+        c_fig = COLOR_DE_FIGURA[figura]
+        return color, (f"su figura era {SIMBOLO_FIGURA[figura]} {figura}, pero su familiar {ocupados[c_fig]} "
+                       f"ya está en {c_fig}: se cambia para que no queden juntos")
+    if familia:
+        return color, "color con menos chicos, distinto al de su familia (" + ", ".join(n for _, n, _, _ in familia) + ")"
     return color, "es el color con menos encuentristas"
 
 
@@ -1513,6 +1602,81 @@ def marcar_llegada(retiro_numero, miembro_id, color=None, mesa=1):
         color, _ = color_sugerido_llegada(retiro_numero, miembro_id, mesa)
     actualizar_corillo_individual(retiro_numero, miembro_id, color)
     return color
+
+
+def conflictos_familia(retiro_numero, campo="color"):
+    """Familiares que quedaron juntos. campo='figura' (preencuentro) o 'color' (llegada).
+    Devuelve [(valor, [(id, nombre), ...])] — cada grupo son familiares con la misma figura/color."""
+    filas = _encuentristas_del_retiro(retiro_numero)
+    grupo = _grupos_familia([(f[0], f[1], f[2]) for f in filas])
+    juntos = {}
+    for m_id, nombre, _tutor, fig, color in filas:
+        valor = fig if campo == "figura" else color
+        if valor:
+            juntos.setdefault((grupo[m_id], valor), []).append((m_id, nombre))
+    return [(valor, sorted(miembros, key=lambda x: x[0])) for (_, valor), miembros in juntos.items()
+            if len(miembros) > 1]
+
+
+def separar_familias(retiro_numero, campo="color", mesa=1):
+    """Mueve a los familiares repetidos: el primero se queda, los demás pasan a la figura/color con menos
+    chicos que no tenga nadie de su familia. Devuelve [(nombre, de, a)]."""
+    cambios = []
+    for valor, miembros in conflictos_familia(retiro_numero, campo):
+        if campo == "color":
+            # Se queda quien tiene ese color por su figura del preencuentro (si hay); los demás se mueven
+            figuras = {f[0]: f[3] for f in _encuentristas_del_retiro(retiro_numero)}
+            miembros = sorted(miembros, key=lambda x: (COLOR_DE_FIGURA.get(figuras.get(x[0])) != valor, x[0]))
+        for m_id, nombre in miembros[1:]:
+            familia = familiares_en_encuentro(retiro_numero, m_id)
+            if campo == "figura":
+                ocupadas = {fig for _, _, fig, _ in familia if fig}
+                conteo = conteo_figuras(retiro_numero)
+                orden = _orden_mesa(FIGURAS, mesa)
+                libres = [f for f in FIGURAS if f not in ocupadas]
+                if not libres:
+                    continue
+                nueva = min(libres, key=lambda f: (conteo[f], orden[f]))
+                asignar_figura(retiro_numero, m_id, nueva)
+            else:
+                ocupados = {c for _, _, _, c in familia if c}
+                conteo = conteo_llegadas(retiro_numero)
+                orden = _orden_mesa(COLORES, mesa)
+                libres = [c for c in COLORES if c not in ocupados]
+                if not libres:
+                    continue
+                nueva = min(libres, key=lambda c: (conteo[c], orden[c]))
+                actualizar_corillo_individual(retiro_numero, m_id, nueva)
+            cambios.append((nombre, valor, nueva))
+    return cambios
+
+
+# ---------- Datos faltantes ----------
+
+DATOS_PARA_COMPLETAR = [
+    ("fecha_nacimiento", "Fecha de nacimiento (AAAA-MM-DD)"),
+    ("sexo", "Sexo"),
+    ("telefono", "Teléfono"),
+    ("tutor", "Nombre del tutor"),
+    ("telefono_tutor", "Teléfono del tutor"),
+]
+
+
+def datos_faltantes(miembro_id):
+    """Campos de DATOS_PARA_COMPLETAR que están vacíos en su ficha: [(campo, etiqueta)]."""
+    datos = obtener_miembro(miembro_id) or {}
+    return [(c, e) for c, e in DATOS_PARA_COMPLETAR if not str(datos.get(c) or "").strip()]
+
+
+def completar_datos(miembro_id, **campos):
+    """Guarda solo los campos que traen valor (no borra lo que ya había). Calcula la edad si llega la fecha."""
+    limpios = {k: str(v).strip() for k, v in campos.items() if v is not None and str(v).strip()}
+    if "fecha_nacimiento" in limpios:
+        e = edad_de(limpios["fecha_nacimiento"])
+        if e is not None:
+            limpios["edad"] = e
+    actualizar_miembro_completo(miembro_id, **limpios)
+    return list(limpios)
 
 
 def deshacer_llegada(retiro_numero, miembro_id):
@@ -1543,3 +1707,168 @@ def existe_nombre(nombre):
 # Compatibilidad con nombres anteriores
 def importar_base_de_datos():
     return False, "Usa el botón 'Importar BD' para elegir el archivo de respaldo."
+
+
+# ==================== v2.5: REVISIÓN FINAL DEL ENCUENTRO ====================
+#
+# Después de terminar el registro de llegada: revisa número por corrillo, familiares juntos,
+# sexo y edades disparejas, datos faltantes y salud; propone cambios mínimos para corregirlo.
+
+def _encuentristas_para_revision(retiro_numero):
+    """[{id, nombre, tutor, color, figura, sexo, edad, salud, notas}] de los encuentristas del encuentro."""
+    with conectar_bd() as conn:
+        filas = conn.execute("""
+            SELECT m.id_unico, m.nombre_completo, COALESCE(m.tutor, ''), COALESCE(p.corillo_asignado, ''),
+                   COALESCE(p.figura, ''), COALESCE(m.sexo, ''), m.fecha_nacimiento, m.edad,
+                   COALESCE(m.salud, ''), COALESCE(m.notas, '')
+            FROM participaciones p JOIN miembros m ON m.id_unico = p.miembro_id
+            WHERE p.retiro_numero = ? AND p.tipo_participacion = 'Encuentrista'
+        """, (retiro_numero,)).fetchall()
+    return [{"id": a, "nombre": b, "tutor": c, "color": d if d in COLORES else "", "figura": e, "sexo": f,
+             "edad": edad_de(g, h), "salud": i.strip(), "notas": j.strip()}
+            for a, b, c, d, e, f, g, h, i, j in filas]
+
+
+def revision_final(retiro_numero):
+    """Diagnóstico: {'tabla': {color: {...}}, 'problemas': [(nivel, texto)], 'salud': [...], 'total': n}.
+    nivel: 'error' (hay que corregir), 'aviso' (conviene revisar) o 'info'."""
+    personas = _encuentristas_para_revision(retiro_numero)
+    con_color = [p for p in personas if p["color"]]
+    tabla = {}
+    for c in COLORES:
+        grupo = [p for p in con_color if p["color"] == c]
+        edades = [p["edad"] for p in grupo if p["edad"] is not None]
+        tabla[c] = {
+            "total": len(grupo),
+            "sexo": {s: sum(1 for p in grupo if p["sexo"] == s) for s in SEXOS},
+            "sin_sexo": sum(1 for p in grupo if not p["sexo"]),
+            "edad": round(sum(edades) / len(edades), 1) if edades else None,
+            "salud": sum(1 for p in grupo if p["salud"]),
+        }
+    problemas = []
+    pendientes = len(personas) - len(con_color)
+    if pendientes:
+        problemas.append(("aviso", f"{pendientes} inscrito(s) todavía sin color (no han llegado). Si ya no van a llegar, "
+                                   "usa «Quitar a los que no llegaron» antes de sacar la lista final."))
+    if not con_color:
+        problemas.append(("info", "Todavía no ha llegado nadie."))
+        return {"tabla": tabla, "problemas": problemas, "salud": [], "total": 0}
+
+    totales = {c: tabla[c]["total"] for c in COLORES}
+    mayor, menor = max(totales, key=totales.get), min(totales, key=totales.get)
+    if totales[mayor] - totales[menor] > 1:
+        problemas.append(("error", f"Corrillos desequilibrados: {mayor} tiene {totales[mayor]} y {menor} tiene "
+                                   f"{totales[menor]} (lo ideal es que no se lleven más de 1)."))
+    for valor, miembros in conflictos_familia(retiro_numero, "color"):
+        problemas.append(("error", f"Familiares juntos en {valor}: " + ", ".join(n for _, n in miembros) + "."))
+    for s in SEXOS:
+        cuenta = {c: tabla[c]["sexo"][s] for c in COLORES}
+        if sum(cuenta.values()) and max(cuenta.values()) - min(cuenta.values()) > 1:
+            plural = "Mujeres disparejas" if s == "Mujer" else "Hombres disparejos"
+            problemas.append(("aviso", f"{plural}: " + ", ".join(f"{c} {n}" for c, n in cuenta.items()) + "."))
+    edades = [p["edad"] for p in con_color if p["edad"] is not None]
+    if edades:
+        media = sum(edades) / len(edades)
+        for c in COLORES:
+            e = tabla[c]["edad"]
+            if e is not None and abs(e - media) > 2:
+                problemas.append(("aviso", f"Edad: {c} promedia {e:.0f} años y el grupo {media:.0f}."))
+    sin_sexo = sum(1 for p in con_color if not p["sexo"])
+    sin_fecha = sum(1 for p in con_color if p["edad"] is None)
+    if sin_sexo or sin_fecha:
+        partes = ([f"{sin_sexo} sin sexo"] if sin_sexo else []) + ([f"{sin_fecha} sin fecha de nacimiento"] if sin_fecha else [])
+        problemas.append(("info", "Datos faltantes: " + " y ".join(partes) + ". Sin esos datos no se pueden "
+                                  "emparejar bien sexo y edades (se llenan en la tarjeta del chico o en Directorio)."))
+    salud = sorted([(p["color"], p["nombre"], p["salud"], p["notas"]) for p in con_color if p["salud"] or p["notas"]],
+                   key=lambda x: (COLORES.index(x[0]), _normalizar_nombre(x[1])))
+    if any(s for _, _, s, _ in salud):
+        problemas.append(("info", f"{sum(1 for _, _, s, _ in salud if s)} chico(s) con datos de salud: "
+                                  "compártelos con los servidores de su corrillo (PDF «Salud y notas»)."))
+    return {"tabla": tabla, "problemas": problemas, "salud": salud, "total": len(con_color)}
+
+
+def propuesta_equilibrio(retiro_numero, max_cambios=40):
+    """Cambios mínimos para que no haya familiares juntos, los corrillos queden parejos en número,
+    sexo y edad. Solo mueve a quienes ya tienen color. Devuelve [(id, nombre, de, a)]."""
+    personas = [p for p in _encuentristas_para_revision(retiro_numero) if p["color"]]
+    if len(personas) < 2:
+        return []
+    grupo = _grupos_familia([(p["id"], p["nombre"], p["tutor"]) for p in personas])
+    n = len(personas)
+    idx = {c: i for i, c in enumerate(COLORES)}
+    original = [idx[p["color"]] for p in personas]
+    asig = list(original)
+    fam = [grupo[p["id"]] for p in personas]
+    sexo = [p["sexo"] for p in personas]
+    edad = [p["edad"] for p in personas]
+    fija = [COLOR_DE_FIGURA.get(p["figura"]) == p["color"] for p in personas]
+    media_n = n / len(COLORES)
+    media_sexo = {s: sexo.count(s) / len(COLORES) for s in SEXOS}
+    edades = [e for e in edad if e is not None]
+    media_edad = sum(edades) / len(edades) if edades else 0
+
+    def costo(a):
+        total = 0.0
+        cnt = [0] * len(COLORES)
+        cnt_s = {s: [0] * len(COLORES) for s in SEXOS}
+        suma_e, n_e = [0.0] * len(COLORES), [0] * len(COLORES)
+        vistos = set()
+        for i in range(n):
+            c = a[i]
+            cnt[c] += 1
+            if sexo[i] in cnt_s:
+                cnt_s[sexo[i]][c] += 1
+            if edad[i] is not None:
+                suma_e[c] += edad[i]
+                n_e[c] += 1
+            clave = (fam[i], c)
+            if clave in vistos:
+                total += 50          # familiares juntos: lo más grave
+            vistos.add(clave)
+            if a[i] != original[i]:
+                total += 0.4 + (0.3 if fija[i] else 0)   # cada cambio cuesta (un morral nuevo)
+        total += 3 * sum((x - media_n) ** 2 for x in cnt)
+        for s in SEXOS:
+            total += sum((x - media_sexo[s]) ** 2 for x in cnt_s[s])
+        total += 0.15 * sum((suma_e[c] / n_e[c] - media_edad) ** 2 for c in range(len(COLORES)) if n_e[c])
+        return total
+
+    actual = costo(asig)
+    for _ in range(max_cambios):
+        mejor, mejor_cambio = actual, None
+        for i in range(n):                       # mover a alguien a otro color
+            viejo = asig[i]
+            for c in range(len(COLORES)):
+                if c == viejo:
+                    continue
+                asig[i] = c
+                k = costo(asig)
+                if k < mejor - 1e-9:
+                    mejor, mejor_cambio = k, ("mover", i, c)
+            asig[i] = viejo
+        for i in range(n):                       # intercambiar a dos (no cambia el número por color)
+            for j in range(i + 1, n):
+                if asig[i] == asig[j]:
+                    continue
+                asig[i], asig[j] = asig[j], asig[i]
+                k = costo(asig)
+                if k < mejor - 1e-9:
+                    mejor, mejor_cambio = k, ("cambiar", i, j)
+                asig[i], asig[j] = asig[j], asig[i]
+        if not mejor_cambio:
+            break
+        if mejor_cambio[0] == "mover":
+            asig[mejor_cambio[1]] = mejor_cambio[2]
+        else:
+            i, j = mejor_cambio[1], mejor_cambio[2]
+            asig[i], asig[j] = asig[j], asig[i]
+        actual = mejor
+    return [(personas[i]["id"], personas[i]["nombre"], COLORES[original[i]], COLORES[asig[i]])
+            for i in range(n) if asig[i] != original[i]]
+
+
+def aplicar_cambios_color(retiro_numero, cambios):
+    """cambios: [(id, nombre, de, a)] → aplica cada uno (corrige el historial de morrales)."""
+    for m_id, _nombre, _de, a in cambios:
+        actualizar_corillo_individual(retiro_numero, m_id, a)
+    return len(cambios)

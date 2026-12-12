@@ -1,6 +1,6 @@
 [project]
 name = "sistema-arcoiris"
-version = "2.4.0"
+version = "2.5.0"
 description = "Sistema Arcoíris: directorio, pase de lista, rúbricas y encuentros"
 readme = "README.md"
 requires-python = ">=3.10"

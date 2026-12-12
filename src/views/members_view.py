@@ -430,6 +430,12 @@ class MembersView:
                 renglones.append(ft.Text(f"⛺ {res['matriculas']} matrículas a encuentros", size=12))
             if res.get("figuras"):
                 renglones.append(ft.Text(f"🔷 {res['figuras']} figuras del preencuentro", size=12))
+            if res.get("completados"):
+                renglones.append(ft.Text(f"📝 {res['completados']} fichas completadas con datos de la otra mesa",
+                                         size=12))
+            if res.get("medicamentos") or res.get("tomas"):
+                renglones.append(ft.Text(f"💊 {res.get('medicamentos', 0)} medicamentos y {res.get('tomas', 0)} tomas",
+                                         size=12))
             if res.get("colores"):
                 renglones.append(ft.Text(f"🎒 {res['colores']} llegadas con color", size=12))
             for choque in res.get("choques", [])[:10]:
@@ -437,6 +443,16 @@ class MembersView:
             if res["encuentros_creados"]:
                 renglones.append(ft.Text("➕ Encuentros nuevos: " + ", ".join(f"#{n}" for n in res["encuentros_creados"]),
                                          size=12))
+
+        # Hermanos registrados en mesas distintas pueden haber quedado con la misma figura o color
+        for num, _desc in logic.obtener_retiros():
+            for campo, nombre_campo in (("figura", "la misma figura"), ("color", "el mismo color")):
+                conflictos = logic.conflictos_familia(num, campo)
+                if conflictos:
+                    renglones.append(ft.Text(
+                        f"👪 Encuentro #{num}: {len(conflictos)} familia(s) con {nombre_campo}. "
+                        "Ve a Preencuentro y toca «Separar familias».",
+                        size=12, color=ft.Colors.ORANGE_800, weight=ft.FontWeight.BOLD))
 
         self.cargar_opciones_rubrica()
         self.cargar_directorio_tabla()
@@ -613,6 +629,9 @@ class MembersView:
         e_tel_em = campo("Tel. emergencia", "telefono_emergencia", keyboard_type=ft.KeyboardType.PHONE)
         e_tutor = campo("Tutor", "tutor")
         e_tel_tutor = campo("Tel. tutor", "telefono_tutor", keyboard_type=ft.KeyboardType.PHONE)
+        e_salud = campo("Salud: alergias, medicamentos, padecimientos", "salud", multiline=True, min_lines=1,
+                        max_lines=3)
+        e_notas = campo("Notas u observaciones", "notas", multiline=True, min_lines=1, max_lines=4)
         e_encuentro = campo("No. de encuentro", "encuentro_numero", keyboard_type=ft.KeyboardType.NUMBER)
         e_corillo = ft.Dropdown(label="Corillo actual", value=corillo_actual, expand=True,
                                 options=[opcion(c) for c in con_valor_actual(logic.OPCIONES_CORILLO, corillo_actual)])
@@ -695,6 +714,8 @@ class MembersView:
                 telefono_emergencia=e_tel_em.value,
                 tutor=e_tutor.value,
                 telefono_tutor=e_tel_tutor.value,
+                salud=(e_salud.value or "").strip(),
+                notas=(e_notas.value or "").strip(),
                 encuentro_numero=int(enc) if enc.isdigit() else None,
                 rubrica_id=e_rubrica.value,
                 historial_morrales=txt_hist.value,
@@ -738,6 +759,11 @@ class MembersView:
                         ft.Container(e_tel_em, col={"xs": 12, "sm": 6}),
                         ft.Container(e_tutor, col={"xs": 12, "sm": 6}),
                         ft.Container(e_tel_tutor, col={"xs": 12, "sm": 6}),
+                    ], run_spacing=8),
+                    seccion("Salud y notas"),
+                    ft.ResponsiveRow([
+                        ft.Container(e_salud, col={"xs": 12}),
+                        ft.Container(e_notas, col={"xs": 12}),
                     ], run_spacing=8),
                     seccion("Grupo"),
                     ft.ResponsiveRow([
@@ -930,6 +956,17 @@ class MembersView:
             if retiro_sel():
                 exito, msj = logic.distribuir_corillos_automaticamente(retiro_sel())
                 despues_de_distribuir(msj, exito)
+
+        def revision_final(e):
+            if retiro_sel():
+                from views.revision import abrir_revision_final
+
+                def tras_cambios():
+                    cargar_lista_edicion()
+                    self.cargar_directorio_tabla()
+                    self.on_data_change()
+
+                abrir_revision_final(page, retiro_sel(), al_cambiar=tras_cambios)
 
         def distribuir_todos(e):
             if retiro_sel():
@@ -1135,15 +1172,17 @@ class MembersView:
 
         vista_magia = ft.Container(padding=10, expand=True, content=ft.Column([
             ft.ResponsiveRow([
-                ft.Container(ft.FilledTonalButton("🎒 Repartir encuentristas (familias)", on_click=distribuir_encuentristas),
+                ft.Container(ft.FilledTonalButton("🎒 Repartir encuentristas (familias separadas)", on_click=distribuir_encuentristas),
                              col={"xs": 12, "sm": 6}),
                 ft.Container(ft.FilledTonalButton("🎨 Repartir todos (servidores + encuentristas)",
                                                   on_click=distribuir_todos),
                              col={"xs": 12, "sm": 6}),
             ], run_spacing=6),
-            ft.Text("Mantiene juntas a las familias y empareja número, edades y sexo. Puedes repetirlo sin duplicar "
+            ft.Text("Separa a las familias y empareja número, edades y sexo. Puedes repetirlo sin duplicar "
                     "historiales. Las listas e impresos están en la pestaña 4.",
                     size=11, italic=True, color=ft.Colors.GREY_700),
+            ft.FilledButton("✅ Revisión final (antes de sacar listas)", icon=ft.Icons.FACT_CHECK,
+                            on_click=revision_final),
             lbl_totales,
             ft.Text("Revisión manual: cambia morral o comisión (Enter para guardar), o quita a alguien:",
                     weight=ft.FontWeight.BOLD, size=12),

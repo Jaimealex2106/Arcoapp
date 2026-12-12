@@ -115,7 +115,7 @@ Sube el proyecto a GitHub → pestaña **Actions** → **Compilar APK y EXE** �
 **Ranking:** `Puntaje = Σ (asistencias del tipo i ÷ actividades realizadas del tipo i) × porcentaje_i`
 
 **Colores:**
-- *Encuentristas:* se agrupan por familia (tutor, o los dos apellidos si el tutor está vacío o es genérico como "Mamá") y cada familia va completa al color con menos integrantes.
+- *Encuentristas:* los familiares (mismo tutor o mismos dos apellidos) **nunca quedan en el mismo color**; cada chico va al color con menos integrantes que no tenga a nadie de su familia.
 - *Servidores:* reciben un color que aún no han vivido; si ya vivieron los 6, uno de los 4 que vivieron hace más tiempo. Se asigna primero a quien tiene menos opciones, para equilibrar.
 - Repetir el reparto **reemplaza** la asignación de ese encuentro; ya no duplica colores en el historial.
 
@@ -126,11 +126,13 @@ Cada figura equivale a un color: ● Círculo = Celeste · ▲ Triángulo = Rojo
 **Preencuentro** (pestaña Preencuentro › "Preencuentro · figuras"): solo se da la **figura**, todavía sin color.
 - Cada computadora elige un **número de mesa distinto** (Mesa 1, 2, 3) y deja las 6 figuras marcadas.
 - La app **rota las 6 figuras** (sugiere la que tiene menos chicos en esa computadora, empezando en un punto distinto según la mesa). Así queda parejo aunque una mesa registre muchos más chicos que otra. Cada mesa necesita material de las 6 figuras.
-- Si un familiar ya tiene figura, la app sugiere la misma.
+- Si un familiar ya tiene figura, la app le da **otra distinta** para que no queden en el mismo corrillo.
+- Si el chico ya estaba en la lista, su tarjeta pide los datos que le faltan (fecha de nacimiento, sexo, teléfonos, tutor).
+- Si quedaron familiares con la misma figura (por ejemplo, al combinar las mesas), sale un aviso naranja con el botón **«Separar familias»**.
 - Al final, cada mesa **Respalda BD** y el administrador usa **Combinar BD**.
 
 **Día del encuentro** (pestaña Preencuentro › "Día del encuentro · llegada"):
-- Al llegar, se busca al chico y se toca **«Llegó»**: recibe el **color de su figura**. Si no vivió el preencuentro, recibe el de su familiar (si ya llegó) o el color con menos encuentristas.
+- Al llegar, se busca al chico y se toca **«Llegó»**: recibe el **color de su figura**. Si no vivió el preencuentro, o un familiar ya tiene ese color, recibe el color con menos encuentristas que no tenga a nadie de su familia.
 - Si alguien llega y no está en la lista, se registra ahí mismo.
 - Cuando ya no vaya a llegar nadie: **«Quitar a los que no llegaron»** (siguen en el directorio para otro encuentro).
 - Los gafetes muestran la figura solo de quien vivió el preencuentro.
@@ -174,7 +176,7 @@ Cada figura equivale a un color: ● Círculo = Celeste · ▲ Triángulo = Rojo
 - Pestaña 1: **renombrar y eliminar** encuentros (eliminar pide un segundo toque y revierte los colores que se habían sumado al historial).
 - **Lista definitiva en Excel (.xlsx)**: hoja Resumen, hoja Servidores y una hoja por corrillo con sus colores, lista para imprimir.
 - **Gafetes en PDF**: 8 por hoja carta, con el color y el santo del corrillo; todos, solo servidores o solo encuentristas.
-- El reparto de encuentristas ahora, además de mantener juntas a las familias y dar el mismo número por color, **empareja edades y sexo** entre colores.
+- El reparto de encuentristas ahora, además de separar a las familias y dar el mismo número por color, **empareja edades y sexo** entre colores.
 
 ## 13. Correcciones de la v2.0
 
@@ -193,3 +195,14 @@ Cada figura equivale a un color: ● Círculo = Celeste · ▲ Triángulo = Rojo
 13. Confirmación antes de **Vaciar BD**, **Importar**, y eliminar integrantes, actividades o rúbricas.
 14. Validación del archivo al **Importar** (que sea SQLite y del Sistema Arcoíris), con copia de seguridad previa.
 15. Nuevo: lista de actividades con opción de eliminar, contador de presentes, botón "Quitar Caso Especial", y la versión web protegida con contraseña.
+
+## Versión 2.5
+
+- **Familias separadas:** hermanos y familiares nunca quedan en la misma figura ni en el mismo color (preencuentro, llegada y reparto automático).
+- Aviso **«Hay familiares juntos»** con botón **«Separar familias»** en Preencuentro (también lo avisa «Combinar BD»).
+- **Datos faltantes:** al encontrar a un chico ya registrado, su tarjeta pide lo que falta (fecha de nacimiento, sexo, teléfono, tutor y su teléfono) y lo guarda al darle figura o marcar su llegada.
+- El registro rápido ahora también pide el sexo.
+- **Salud y notas:** cada chico tiene «Salud: alergias, medicamentos, padecimientos» y «Notas u observaciones» (en la tarjeta del preencuentro/llegada, en el registro rápido y en «Editar integrante»). Salen en la hoja de cada corrillo del Excel y en el PDF **«Salud y notas»** por corrillo.
+- **Revisión final** (Preencuentro › Día del encuentro, o Gestión Encuentros › 3): muestra cuántos hay por corrillo, mujeres/hombres, edad promedio y salud; marca los problemas (corrillos desequilibrados, familiares juntos, sexos o edades disparejos, inscritos sin color, datos faltantes) y propone los cambios mínimos para corregirlos. Puedes desmarcar los que no quieras antes de aplicarlos.
+- **Combinar BD** ahora también completa las fichas: si otra mesa capturó la fecha, el sexo, teléfonos, salud o notas de un chico que ya existía, se copian a la principal.
+- **Medicamentos** (pestaña nueva): se recibe lo que entrega el tutor (medicamento, dosis, vía, cada cuánto u horas fijas, primera toma, motivo, indicaciones, cantidad, quién entregó y quién recibió), se registra cada toma con hora y quién la dio, avisa en rojo cuando ya le toca a alguien y se marca la devolución al final. Imprime el **formato en blanco**, los **formatos llenos** (uno por chico, para que firme el tutor) y el **control por corrillo**. «Combinar BD» también junta medicamentos y tomas de otras mesas.

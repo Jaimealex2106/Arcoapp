@@ -11,6 +11,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
+      - key: TZ                      # hora de México para las tomas de medicamentos
+        value: America/Mexico_City
       - key: ARCOIRIS_DATA_DIR
         value: /var/data
       - key: ARCOIRIS_CLAVE_ACCESO   # contraseña para entrar a la app web (te la pedirá Render)

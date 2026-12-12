@@ -173,6 +173,8 @@ def inicializar_base_de_datos():
             historial_morrales TEXT DEFAULT '',
             activo INTEGER DEFAULT 1,
             sexo TEXT DEFAULT '',
+            salud TEXT DEFAULT '',
+            notas TEXT DEFAULT '',
             FOREIGN KEY (rubrica_id) REFERENCES rubricas(id) ON DELETE SET NULL
         )""")
 
@@ -184,6 +186,10 @@ def inicializar_base_de_datos():
             cursor.execute("ALTER TABLE miembros ADD COLUMN activo INTEGER DEFAULT 1")
         if "sexo" not in columnas:
             cursor.execute("ALTER TABLE miembros ADD COLUMN sexo TEXT DEFAULT ''")
+        if "salud" not in columnas:   # alergias, medicamentos, padecimientos
+            cursor.execute("ALTER TABLE miembros ADD COLUMN salud TEXT DEFAULT ''")
+        if "notas" not in columnas:   # notas u observaciones
+            cursor.execute("ALTER TABLE miembros ADD COLUMN notas TEXT DEFAULT ''")
 
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS actividades (
@@ -224,6 +230,38 @@ def inicializar_base_de_datos():
             UNIQUE(retiro_numero, miembro_id)
         )""")
 
+        # Medicamentos que los tutores entregan en el encuentro y registro de cada toma
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS medicamentos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            retiro_numero INTEGER NOT NULL,
+            miembro_id TEXT NOT NULL,
+            medicamento TEXT NOT NULL,
+            dosis TEXT DEFAULT '',
+            via TEXT DEFAULT '',
+            frecuencia TEXT DEFAULT '',
+            cada_horas REAL,
+            horario TEXT DEFAULT '',
+            primera_toma TEXT DEFAULT '',
+            motivo TEXT DEFAULT '',
+            indicaciones TEXT DEFAULT '',
+            cantidad TEXT DEFAULT '',
+            entrego TEXT DEFAULT '',
+            recibio TEXT DEFAULT '',
+            fecha_recepcion TEXT DEFAULT '',
+            devuelto INTEGER DEFAULT 0,
+            fecha_devolucion TEXT DEFAULT '',
+            FOREIGN KEY (miembro_id) REFERENCES miembros(id_unico) ON DELETE CASCADE
+        )""")
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS tomas_medicamento (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            medicamento_id INTEGER NOT NULL,
+            fecha_hora TEXT NOT NULL,
+            dio TEXT DEFAULT '',
+            FOREIGN KEY (medicamento_id) REFERENCES medicamentos(id) ON DELETE CASCADE
+        )""")
+
         cols_part = {fila[1] for fila in cursor.execute("PRAGMA table_info(participaciones)")}
         if "figura" not in cols_part:
             cursor.execute("ALTER TABLE participaciones ADD COLUMN figura TEXT DEFAULT ''")
@@ -258,6 +296,8 @@ def vaciar_base_datos() -> tuple[bool, str]:
     try:
         with conectar_bd() as conn:
             cursor = conn.cursor()
+            cursor.execute("DELETE FROM tomas_medicamento")
+            cursor.execute("DELETE FROM medicamentos")
             cursor.execute("DELETE FROM asistencias")
             cursor.execute("DELETE FROM participaciones")
             cursor.execute("DELETE FROM retiros")
@@ -335,7 +375,8 @@ def combinar_desde_bytes(datos: bytes) -> tuple[bool, str, dict]:
     """Suma a la base actual los integrantes de otro respaldo (por ejemplo, de otra máquina de secretaría).
 
     - Cada integrante nuevo recibe un ID nuevo de ESTA base (las máquinas numeran por separado).
-    - Quien ya existe con el mismo nombre se omite (no se duplica ni se sobrescribe).
+    - Quien ya existe con el mismo nombre no se duplica: solo se llenan los datos que aquí están vacíos
+      (fecha, sexo, teléfonos, tutor, dirección…); salud y notas distintas se juntan.
     - Se conservan los encuentros y la participación (tipo, comisión, color) de cada integrante.
     - Si un encuentrista nuevo trae un número de encuentro que existe aquí, se matricula.
     - Antes de combinar se guarda una copia: arcoiris.db.antes_de_combinar
@@ -349,7 +390,11 @@ def combinar_desde_bytes(datos: bytes) -> tuple[bool, str, dict]:
     import logic  # importación diferida (logic importa database)
 
     resumen = {"nuevos": [], "omitidos": [], "encuentros_creados": [], "matriculas": 0,
-               "figuras": 0, "colores": 0, "choques": []}
+               "figuras": 0, "colores": 0, "choques": [], "completados": 0, "medicamentos": 0, "tomas": 0}
+    mapa_ids = {}
+    llenar_si_vacio = ["fecha_nacimiento", "edad", "sexo", "direccion", "telefono", "telefono_emergencia",
+                       "tutor", "telefono_tutor", "ocupacion_actual", "grado_estudio"]
+    juntar_textos = ["salud", "notas"]
     if not datos or not datos.startswith(b"SQLite format 3\x00"):
         return False, "El archivo no es una base de datos SQLite válida.", resumen
 
@@ -368,6 +413,12 @@ def combinar_desde_bytes(datos: bytes) -> tuple[bool, str, dict]:
                 if "rubricas" in tablas else {}
             retiros_otra = {r["numero"]: dict(r) for r in otra.execute("SELECT * FROM retiros")} \
                 if "retiros" in tablas else {}
+            meds_otra = [dict(r) for r in otra.execute("SELECT * FROM medicamentos")] \
+                if "medicamentos" in tablas else []
+            tomas_otra = {}
+            if "tomas_medicamento" in tablas:
+                for t in otra.execute("SELECT * FROM tomas_medicamento"):
+                    tomas_otra.setdefault(t["medicamento_id"], []).append(dict(t))
             parts_otra = {}
             if "participaciones" in tablas:
                 for p in otra.execute("SELECT * FROM participaciones"):
@@ -406,22 +457,46 @@ def combinar_desde_bytes(datos: bytes) -> tuple[bool, str, dict]:
             if not es_nuevo:
                 resumen["omitidos"].append(nombre)
                 destino_id = existentes[clave]
+                # Datos capturados en otra mesa (p. ej. fecha de nacimiento o notas del día del encuentro)
+                cur.row_factory = sqlite3.Row
+                aqui = dict(cur.execute("SELECT * FROM miembros WHERE id_unico = ?", (destino_id,)).fetchone())
+                cur.row_factory = None
+                cambios = {}
+                for campo in llenar_si_vacio:
+                    if campo in aqui and str(m.get(campo) or "").strip() and not str(aqui.get(campo) or "").strip():
+                        cambios[campo] = m.get(campo)
+                for campo in juntar_textos:
+                    if campo not in aqui:
+                        continue
+                    suyo, mio = str(m.get(campo) or "").strip(), str(aqui.get(campo) or "").strip()
+                    if suyo and suyo not in mio:
+                        cambios[campo] = f"{mio} | {suyo}" if mio else suyo
+                if cambios.get("fecha_nacimiento"):
+                    edad = logic.edad_de(cambios["fecha_nacimiento"])
+                    if edad is not None:
+                        cambios["edad"] = edad
+                if cambios:
+                    cur.execute(f"UPDATE miembros SET {', '.join(k + ' = ?' for k in cambios)} WHERE id_unico = ?",
+                                (*cambios.values(), destino_id))
+                    resumen["completados"] += 1
             else:
                 destino_id = generar_siguiente_id_miembro(cur)
                 rub_nombre = rubricas_otra.get(m.get("rubrica_id"))
                 cur.execute("""
                     INSERT INTO miembros (id_unico, nombre_completo, fecha_nacimiento, edad, corillo, ocupacion_actual,
                         grado_estudio, direccion, telefono, telefono_emergencia, tutor, telefono_tutor,
-                        encuentro_numero, rubrica_id, historial_morrales, activo, sexo)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        encuentro_numero, rubrica_id, historial_morrales, activo, sexo, salud, notas)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (destino_id, nombre, m.get("fecha_nacimiento"), m.get("edad"), m.get("corillo") or "Por Asignar",
                       m.get("ocupacion_actual"), m.get("grado_estudio"), m.get("direccion"), m.get("telefono"),
                       m.get("telefono_emergencia"), m.get("tutor"), m.get("telefono_tutor"), m.get("encuentro_numero"),
                       rubricas_aqui.get(rub_nombre, por_defecto), m.get("historial_morrales") or "",
-                      1 if m.get("activo") is None else m.get("activo"), m.get("sexo") or ""))
+                      1 if m.get("activo") is None else m.get("activo"), m.get("sexo") or "",
+                      m.get("salud") or "", m.get("notas") or ""))
                 existentes[clave] = destino_id
                 resumen["nuevos"].append((destino_id, nombre))
 
+            mapa_ids[m.get("id_unico")] = destino_id
             # Participaciones en encuentros
             participaciones = parts_otra.get(m.get("id_unico"), [])
             for p in participaciones:
@@ -471,6 +546,37 @@ def combinar_desde_bytes(datos: bytes) -> tuple[bool, str, dict]:
                     VALUES (?, ?, 'Encuentrista', '', 'Por Asignar')
                 """, (num, destino_id))
                 resumen["matriculas"] += cur.rowcount
+
+        # Medicamentos: mismo chico + mismo encuentro + mismo medicamento = el mismo (se suman las tomas)
+        campos_med = ["medicamento", "dosis", "via", "frecuencia", "cada_horas", "horario", "primera_toma", "motivo",
+                      "indicaciones", "cantidad", "entrego", "recibio", "fecha_recepcion", "devuelto",
+                      "fecha_devolucion"]
+        for med in meds_otra:
+            destino = mapa_ids.get(med.get("miembro_id"))
+            if not destino or not (med.get("medicamento") or "").strip():
+                continue
+            asegurar_retiro(med["retiro_numero"])
+            ya = None
+            for mid, nom_med in cur.execute("SELECT id, medicamento FROM medicamentos WHERE retiro_numero = ? "
+                                            "AND miembro_id = ?", (med["retiro_numero"], destino)).fetchall():
+                if norm(nom_med) == norm(med["medicamento"]):
+                    ya = mid
+                    break
+            if ya is None:
+                cur.execute(f"INSERT INTO medicamentos (retiro_numero, miembro_id, {', '.join(campos_med)}) "
+                            f"VALUES (?, ?, {', '.join('?' for _ in campos_med)})",
+                            (med["retiro_numero"], destino, *[med.get(c) for c in campos_med]))
+                ya = cur.lastrowid
+                resumen["medicamentos"] += 1
+            elif med.get("devuelto"):
+                cur.execute("UPDATE medicamentos SET devuelto = 1, fecha_devolucion = ? WHERE id = ? AND devuelto = 0",
+                            (med.get("fecha_devolucion") or "", ya))
+            tengo = {r[0] for r in cur.execute("SELECT fecha_hora FROM tomas_medicamento WHERE medicamento_id = ?", (ya,))}
+            for t in tomas_otra.get(med["id"], []):
+                if t["fecha_hora"] not in tengo:
+                    cur.execute("INSERT INTO tomas_medicamento (medicamento_id, fecha_hora, dio) VALUES (?, ?, ?)",
+                                (ya, t["fecha_hora"], t.get("dio") or ""))
+                    resumen["tomas"] += 1
 
     msj = f"{len(resumen['nuevos'])} integrantes agregados, {len(resumen['omitidos'])} ya existían."
     return True, msj, resumen

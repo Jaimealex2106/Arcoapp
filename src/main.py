@@ -19,6 +19,7 @@ if APP_DIR not in sys.path:
 import database  # noqa: E402
 from views.activities_view import ActivitiesView  # noqa: E402
 from views.attendance_view import AttendanceView  # noqa: E402
+from views.medicamentos_view import MedicamentosView  # noqa: E402
 from views.members_view import MembersView  # noqa: E402
 from views.preencuentro_view import PreencuentroView  # noqa: E402
 from views.rubrics_view import RubricsView  # noqa: E402
@@ -64,6 +65,8 @@ def construir_app(page: ft.Page):
         refrescar_asistencia()
         if "pre" in vistas:
             vistas["pre"].refrescar_todo()
+        if "meds" in vistas:
+            vistas["meds"].refrescar_todo()
 
     vistas["attendance"] = AttendanceView(page, state, on_data_change=callback_attendance_changed)
     vistas["members"] = MembersView(page, state, on_data_change=callback_members_changed,
@@ -71,6 +74,7 @@ def construir_app(page: ft.Page):
     vistas["activities"] = ActivitiesView(page, on_activity_created=callback_activity_created)
     vistas["rubrics"] = RubricsView(page, on_data_change=callback_rubrics_changed)
     vistas["pre"] = PreencuentroView(page, on_data_change=callback_members_changed)
+    vistas["meds"] = MedicamentosView(page)
 
     vistas["attendance"].actualizar_dropdown_actividades(recargar=True)
     vistas["members"].cargar_directorio_tabla()
@@ -151,13 +155,16 @@ def construir_app(page: ft.Page):
             vistas["pre"].refrescar_todo()
             container_contenido.content = vistas["pre"].view
         elif idx == 2:
+            vistas["meds"].refrescar_todo()
+            container_contenido.content = vistas["meds"].view
+        elif idx == 3:
             vistas["activities"].actualizar_dropdown_tipos_actividades()
             vistas["activities"].cargar_lista_actividades()
             container_contenido.content = vistas["activities"].view
-        elif idx == 3:
+        elif idx == 4:
             vistas["attendance"].actualizar_dropdown_actividades(recargar=True)
             container_contenido.content = vistas["attendance"].view
-        elif idx == 4:
+        elif idx == 5:
             vistas["rubrics"].cargar_tabla_rubricas_generales()
             vistas["rubrics"].actualizar_dropdown_miembros_especiales()
             container_contenido.content = vistas["rubrics"].view
@@ -170,6 +177,8 @@ def construir_app(page: ft.Page):
                                         label="Directorio"),
             ft.NavigationBarDestination(icon=ft.Icons.CATEGORY_OUTLINED, selected_icon=ft.Icons.CATEGORY,
                                         label="Preencuentro"),
+            ft.NavigationBarDestination(icon=ft.Icons.MEDICATION_OUTLINED, selected_icon=ft.Icons.MEDICATION,
+                                        label="Medicamentos"),
             ft.NavigationBarDestination(icon=ft.Icons.EVENT_NOTE_OUTLINED, selected_icon=ft.Icons.EVENT_NOTE,
                                         label="Actividades"),
             ft.NavigationBarDestination(icon=ft.Icons.CHECK_BOX_OUTLINED, selected_icon=ft.Icons.CHECK_BOX,
