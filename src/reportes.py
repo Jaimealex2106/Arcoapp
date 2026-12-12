@@ -732,176 +732,160 @@ def _fecha_corta(fh, anio=False):
     return f"{fh[8:10]}/{fh[5:7]}/{fh[:4]}" if anio else f"{fh[8:10]}/{fh[5:7]} {fh[11:16]}".strip()
 
 
-def _pagina_formato_medicamentos(titulo_retiro, persona=None, meds=None):
-    """Una hoja carta del formato. persona: dict de medicamentos.lista() (o None = en blanco)."""
+_MED_ANCHO, _MED_ALTO = 792, 612          # carta horizontal
+_MED_FILAS = 15                            # renglones por hoja
+_MED_TOMAS = 6                             # casillas de toma por renglón
+_MED_COLS = [  # (título, proporción)
+    ("N°", 0.028), ("Adolescente", 0.150), ("Corrillo", 0.062), ("Alergias", 0.090),
+    ("Medicamento · dosis · vía", 0.140), ("¿Cada cuánto?", 0.090), ("Cant.", 0.045),
+    ("Tutor: nombre, tel. y firma", 0.150), ("Tomas: hora e inicial de quien la dio", 0.185),
+    ("Devuelto", 0.060),
+]
+
+
+def _pagina_formato_medicamentos(titulo_retiro, renglones, inicio=1, pagina=1, total_paginas=1):
+    """Hoja horizontal con varios adolescentes: un renglón por medicamento.
+    renglones: lista de dicts de medicamentos.lista() (los que falten quedan en blanco para llenar a mano)."""
     import medicamentos
-    ANCHO, ALTO, mx = 612, 792, 36
+    ANCHO, ALTO, mx = _MED_ANCHO, _MED_ALTO, 24
     util = ANCHO - 2 * mx
     lz = _Lienzo()
-    gris, borde, oscuro = (110, 110, 110), (170, 170, 170), (30, 41, 59)
-    tinta_dato = (20, 60, 160)
-    meds = meds or []
+    gris, borde, oscuro, azul = (110, 110, 110), (160, 160, 160), (30, 41, 59), (20, 60, 160)
 
-    # Franja arcoíris y título
     seg = ANCHO / len(logic.COLORES)
     for i, c in enumerate(logic.COLORES):
-        lz.rect(i * seg, ALTO - 10, seg, 10, relleno=COLOR_RGB[c][0])
-    y = ALTO - 38
-    lz.centrado(ANCHO / 2, y, "FORMATO DE RECEPCIÓN DE MEDICAMENTOS", 15, True, oscuro)
-    y -= 15
-    lz.centrado(ANCHO / 2, y, f"{titulo_retiro} · Sistema Arcoíris", 9, False, gris)
-    y -= 14
+        lz.rect(i * seg, ALTO - 8, seg, 8, relleno=COLOR_RGB[c][0])
+    y = ALTO - 30
+    lz.texto(mx, y, "RECEPCIÓN Y CONTROL DE MEDICAMENTOS", 14, True, oscuro)
+    t = f"{titulo_retiro} · Hoja {pagina} de {total_paginas}"
+    lz.texto(ANCHO - mx - _ancho(t, 9), y, t, 9, False, gris)
+    y -= 13
+    aviso = ("Con su firma, el padre, madre o tutor autoriza que los servidores resguarden y den el medicamento en la "
+             "dosis y horario indicados, y que en una emergencia se lleve al adolescente al médico avisándole de "
+             "inmediato. Entregar el medicamento en su empaque original y con el nombre del adolescente.")
+    for linea in _envolver_pdf(aviso, util, 7.5):
+        lz.texto(mx, y, linea, 7.5, False, (60, 60, 60))
+        y -= 9
+    y -= 4
+    lz.texto(mx, y, "Servidor(es) responsable(s):", 8, True, oscuro)
+    lz.rect(mx + 118, y - 2, 260, 0.6, relleno=borde)
+    lz.texto(mx + 400, y, "Fecha:", 8, True, oscuro)
+    lz.rect(mx + 430, y - 2, 90, 0.6, relleno=borde)
+    responsables = ", ".join(dict.fromkeys(r["recibio"] for r in renglones if r.get("recibio")))
+    if responsables:
+        lz.texto(mx + 121, y + 1, _ajustar(responsables, 255, 8.5, False)[0], 8.5, False, azul)
+    fechas = [r["fecha_recepcion"] for r in renglones if r.get("fecha_recepcion")]
+    if fechas:
+        lz.texto(mx + 433, y + 1, _fecha_corta(min(fechas), anio=True), 8.5, False, azul)
+    y -= 10
 
-    def seccion(texto):
-        nonlocal y
-        y -= 6
-        lz.rect(mx, y - 15, util, 15, relleno=oscuro)
-        lz.texto(mx + 6, y - 11, texto, 9.5, True, (255, 255, 255))
-        y -= 21
+    # Encabezado de la tabla
+    alto_enc, alto = 22, 31
+    x = mx
+    lz.rect(mx, y - alto_enc, util, alto_enc, relleno=oscuro)
+    for nombre, prop in _MED_COLS:
+        w = util * prop
+        palabras = _envolver_pdf(nombre, w - 4, 7, True)[:2]
+        for k, linea in enumerate(palabras):
+            yy = y - (14 if len(palabras) == 1 else 9 + k * 8.5)
+            lz.centrado(x + w / 2, yy, linea, 7, True, (255, 255, 255))
+        x += w
+    y -= alto_enc
 
-    def campo(x, ancho, etiqueta, valor="", alto=23):
-        """Etiqueta pequeña arriba a la izquierda y raya para escribir; el dato (si hay) en azul."""
-        lz.texto(x, y - 8, etiqueta, 7, True, gris)
-        lz.rect(x, y - alto, ancho - 8, 0.6, relleno=borde)
-        if valor:
-            t, tam = _ajustar(str(valor), ancho - 12, 10, False)
-            lz.texto(x + 2, y - alto + 4, t, tam, False, tinta_dato)
+    def celda(x, w, arriba="", abajo="", tam=8, negrita=False, centro=False):
+        if arriba:
+            t1, t = _ajustar(str(arriba), w - 5, tam, negrita)
+            if centro:
+                lz.centrado(x + w / 2, y - 12, t1, t, negrita, azul)
+            else:
+                lz.texto(x + 2.5, y - 12, t1, t, negrita, azul)
+        if abajo:
+            t2, t = _ajustar(str(abajo), w - 5, 6.8, False)
+            lz.texto(x + 2.5, y - 22, t2, t, False, azul)
 
-    def casilla(x, yy, marcada=False):
-        lz.rect(x, yy, 8, 8, borde=(90, 90, 90), grosor=0.8)
-        if marcada:
-            lz.texto(x + 1.2, yy + 1, "X", 8, True, tinta_dato)
-
-    def tabla(columnas, filas, n_filas, alto_fila=20):
-        nonlocal y
+    for i in range(_MED_FILAS):
+        r = renglones[i] if i < len(renglones) else None
+        if i % 2 == 1:
+            lz.rect(mx, y - alto, util, alto, relleno=(246, 247, 249))
         x = mx
-        lz.rect(mx, y - 16, util, 16, relleno=(226, 232, 240), borde=borde, grosor=0.5)
-        for nombre, prop in columnas:
+        for col, (nombre, prop) in enumerate(_MED_COLS):
             w = util * prop
-            t, tam = _ajustar(nombre, w - 4, 7.5, True)
-            lz.centrado(x + w / 2, y - 11, t, tam, True, oscuro)
+            lz.rect(x, y - alto, w, alto, borde=borde, grosor=0.5)
+            if col == 0:
+                lz.centrado(x + w / 2, y - 18, str(inicio + i), 8, True, gris)
+            elif col == 8:   # casillas de tomas
+                ancho_c = w / _MED_TOMAS
+                for k in range(1, _MED_TOMAS):
+                    lz.rect(x + k * ancho_c, y - alto, 0.4, alto, relleno=borde)
+                if r:
+                    for k, (fh, dio) in enumerate(r["tomas"][:_MED_TOMAS]):
+                        cx = x + k * ancho_c + ancho_c / 2
+                        lz.centrado(cx, y - 12, f"{fh[8:10]}/{fh[5:7]}", 6.3, False, azul)
+                        lz.centrado(cx, y - 20, fh[11:16], 7.5, True, azul)
+                        if dio:
+                            iniciales = "".join(p[0] for p in dio.split()[:2]).upper()
+                            lz.centrado(cx, y - 28, iniciales, 6.3, False, azul)
+            elif col == 9:   # devuelto
+                lz.rect(x + 4, y - 13, 8, 8, borde=(90, 90, 90), grosor=0.7)
+                lz.texto(x + 14, y - 12, "Sí", 7, False, gris)
+                if r and r["devuelto"]:
+                    lz.texto(x + 5.3, y - 12, "X", 8, True, azul)
+                    lz.texto(x + 2.5, y - 24, _fecha_corta(r["fecha_devolucion"]), 6.3, False, azul)
+                else:
+                    lz.texto(x + 2.5, y - 26, "firma:", 6, False, gris)
+            elif r:
+                color = r["color"] if r["color"] in logic.NOMBRES_SANTOS else ""
+                textos = {
+                    1: (logic.nombre_bonito(r["nombre"]), f"Edad: {r['edad']}" if r.get("edad") else ""),
+                    2: (color, ""),
+                    3: (r["salud"] or "Ninguna", ""),
+                    4: (r["medicamento"], " · ".join(x for x in (r["dosis"], (r["via"] or "").split(" (")[0]) if x)),
+                    5: (medicamentos.texto_frecuencia(r),
+                        f"1ª: {r['primera_toma'][11:16]}" if r.get("primera_toma") else ""),
+                    6: (r["cantidad"], ""),
+                    7: (r["entrego"] or r["tutor"], r["tel_tutor"]),
+                }[col]
+                if col == 3 and r["salud"]:   # alergias en rojo, en dos renglones si no caben
+                    lineas = _envolver_pdf(r["salud"], w - 5, 7, True)
+                    for k, linea in enumerate(lineas[:2]):
+                        t1, t = _ajustar(linea if k == 0 or len(lineas) <= 2 else linea + "…", w - 5, 7, True)
+                        lz.texto(x + 2.5, y - 12 - k * 9, t1, t, True, (185, 28, 28))
+                else:
+                    celda(x, w, *textos, negrita=col == 1)
+                if col == 2 and color:
+                    lz.rect(x + w - 9, y - 10, 6, 6, relleno=COLOR_RGB[color][0], borde=(90, 90, 90), grosor=0.4)
             x += w
-        y -= 16
-        for i in range(n_filas):
-            valores = filas[i] if i < len(filas) else [""] * len(columnas)
-            x = mx
-            for (nombre, prop), v in zip(columnas, valores):
-                w = util * prop
-                lz.rect(x, y - alto_fila, w, alto_fila, borde=borde, grosor=0.5)
-                if v:
-                    t, tam = _ajustar(str(v), w - 6, 8.5, False)
-                    lz.texto(x + 3, y - alto_fila + 6, t, tam, False, tinta_dato)
-                x += w
-            y -= alto_fila
-
-    p = persona or {}
-    # 1. Datos del adolescente
-    seccion("1. DATOS DEL ADOLESCENTE")
-    campo(mx, util * 0.78, "Nombre completo", p.get("nombre", ""))
-    campo(mx + util * 0.78, util * 0.22, "Edad", p.get("edad") or "")
-    y -= 28
-    color = p.get("color", "")
-    corrillo = f"{color} ({logic.NOMBRES_SANTOS[color].title()})" if color in logic.NOMBRES_SANTOS else ""
-    campo(mx, util * 0.30, "Corrillo / color de morral", corrillo)
-    campo(mx + util * 0.30, util * 0.70, "Nombre del tutor", p.get("tutor", ""))
-    y -= 28
-    campo(mx, util * 0.5, "Teléfono del tutor", p.get("tel_tutor", ""))
-    campo(mx + util * 0.5, util * 0.5, "Teléfono de emergencia (otra persona)", p.get("tel_emergencia", ""))
-    y -= 30
-    salud = p.get("salud", "")
-    lz.texto(mx, y - 8, "¿Es alérgico(a) a algún medicamento o alimento?", 8, True, oscuro)
-    casilla(mx + 205, y - 9, False)
-    lz.texto(mx + 216, y - 8, "No", 8)
-    casilla(mx + 236, y - 9, bool(salud))
-    lz.texto(mx + 247, y - 8, "Sí, ¿a qué?", 8)
-    lz.rect(mx + 295, y - 10, util - 303, 0.6, relleno=borde)
-    if salud:
-        t, tam = _ajustar(salud, util - 310, 9.5, False)
-        lz.texto(mx + 298, y - 7, t, tam, False, tinta_dato)
-    y -= 20
-    motivos = "; ".join(dict.fromkeys(m["motivo"] for m in meds if m.get("motivo")))
-    campo(mx, util, "Padecimiento o motivo del tratamiento", motivos)
-    y -= 24
-
-    # 2. Medicamentos
-    seccion("2. MEDICAMENTOS QUE SE ENTREGAN (en su empaque original y con el nombre del adolescente)")
-    cols = [("Medicamento (nombre y mg)", 0.22), ("Dosis", 0.12), ("Vía", 0.10), ("¿Cada cuánto? / horario", 0.18),
-            ("Primera toma", 0.10), ("Cantidad", 0.11), ("Indicaciones", 0.17)]
-    filas = []
-    for m in meds:
-        cada = medicamentos.texto_frecuencia(m)
-        primera = m.get("primera_toma", "")[11:] if m.get("primera_toma") else ""
-        filas.append([m.get("medicamento", ""), m.get("dosis", ""), (m.get("via", "") or "").split(" (")[0], cada,
-                      primera, m.get("cantidad", ""), m.get("indicaciones", "")])
-    tabla(cols, filas, max(4, len(filas)), 20)
-
-    # 3. Control de tomas
-    seccion("3. CONTROL DE TOMAS (lo llena el servidor cada vez que da el medicamento)")
-    tomas = []
-    for m in meds:
-        for fh, dio in m.get("tomas", []):
-            tomas.append((fh, m.get("medicamento", ""), m.get("dosis", ""), dio))
-    tomas.sort()
-    filas_t = [[fh[8:10] + "/" + fh[5:7], fh[11:16], med, dosis, dio, ""] for fh, med, dosis, dio in tomas]
-    tabla([("Fecha", 0.10), ("Hora", 0.09), ("Medicamento", 0.27), ("Dosis", 0.14), ("Lo dio (nombre)", 0.24),
-           ("Firma", 0.16)], filas_t, max(8, len(filas_t)), 17)
-
-    # 4. Autorización
-    seccion("4. AUTORIZACIÓN DEL PADRE, MADRE O TUTOR")
-    texto = ("Autorizo al equipo de servidores del encuentro a resguardar y dar a mi hijo(a) los medicamentos "
-             "descritos en este formato, en la dosis y horario indicados. Declaro que la información es correcta y "
-             "que avisaré de cualquier cambio. En caso de emergencia autorizo que se le lleve al servicio médico más "
-             "cercano y que se me avise de inmediato.")
-    for linea in _envolver_pdf(texto, util, 8.5):
-        lz.texto(mx, y - 9, linea, 8.5, False, (40, 40, 40))
-        y -= 11
-    y -= 18
-    campo(mx, util * 0.62, "Nombre y firma del padre, madre o tutor", p.get("entrego", ""), 24)
-    campo(mx + util * 0.62, util * 0.38, "Fecha", _fecha_corta(p.get("fecha_recepcion", ""), anio=True), 24)
-    y -= 34
-
-    # 5. Recepción y devolución
-    seccion("5. RECEPCIÓN Y DEVOLUCIÓN")
-    mitad = util / 2
-    lz.texto(mx, y - 9, "RECIBIÓ (servidor)", 8, True, oscuro)
-    lz.texto(mx + mitad + 6, y - 9, "DEVOLUCIÓN AL TUTOR AL TERMINAR", 8, True, oscuro)
-    y -= 12
-    campo(mx, mitad, "Nombre", p.get("recibio", ""))
-    devuelto = bool(meds) and all(m.get("devuelto") for m in meds)
-    casilla(mx + mitad + 6, y - 15, devuelto)
-    lz.texto(mx + mitad + 18, y - 14, "Se devolvió el medicamento sobrante", 8)
-    y -= 26
-    campo(mx, mitad * 0.55, "Firma")
-    campo(mx + mitad * 0.55, mitad * 0.45, "Fecha y hora", _fecha_corta(p.get("fecha_recepcion", "")))
-    fdev = next((m.get("fecha_devolucion") for m in meds if m.get("fecha_devolucion")), "")
-    campo(mx + mitad + 6, mitad * 0.5, "Firma del tutor")
-    campo(mx + mitad * 1.5, mitad * 0.5, "Fecha y hora", _fecha_corta(fdev))
-    y -= 30
-    lz.centrado(ANCHO / 2, 22, "Información confidencial · Uso exclusivo del equipo de servidores del encuentro.",
-                7.5, False, gris)
+        y -= alto
+    lz.texto(mx, 14, "Información confidencial · Uso exclusivo del equipo de servidores del encuentro.", 7, False, gris)
+    lz.texto(ANCHO - mx - 230, 14, "Si un adolescente toma 2 medicamentos, usa un renglón para cada uno.", 7, False, gris)
     return lz.contenido()
 
 
+def _hojas_medicamentos(titulo, renglones):
+    bloques = [renglones[i:i + _MED_FILAS] for i in range(0, len(renglones), _MED_FILAS)] or [[]]
+    return [_pagina_formato_medicamentos(titulo, b, inicio=i * _MED_FILAS + 1, pagina=i + 1, total_paginas=len(bloques))
+            for i, b in enumerate(bloques)]
+
+
 def generar_pdf_formato_medicamentos(retiro_numero=None, copias=1):
-    """Formato en blanco para imprimir (una hoja por adolescente)."""
+    """Formato en blanco para imprimir: una hoja para varios adolescentes."""
     titulo = _nombre_retiro(retiro_numero) if retiro_numero else "Encuentro Arcoíris"
-    paginas = [_pagina_formato_medicamentos(titulo) for _ in range(max(1, copias))]
+    paginas = [_pagina_formato_medicamentos(titulo, [], inicio=i * _MED_FILAS + 1, pagina=i + 1,
+                                            total_paginas=max(1, copias)) for i in range(max(1, copias))]
     sufijo = f"_Encuentro_{retiro_numero}" if retiro_numero else ""
-    return f"Formato_medicamentos{sufijo}.pdf", _escribir_pdf(paginas, 612, 792)
+    return f"Formato_medicamentos{sufijo}.pdf", _escribir_pdf(paginas, _MED_ANCHO, _MED_ALTO)
 
 
 def generar_pdf_formatos_llenos(retiro_numero):
-    """Un formato por adolescente con lo que ya se registró en la app (para firmar y archivar)."""
+    """La misma hoja con lo que ya se registró en la app (un renglón por medicamento, para que firmen los tutores).
+    Los renglones que sobren quedan en blanco para llenarlos a mano."""
     import medicamentos
-    por_persona = {}
-    for m in medicamentos.lista(retiro_numero):
-        por_persona.setdefault(m["miembro_id"], []).append(m)
-    if not por_persona:
+    renglones = medicamentos.lista(retiro_numero)
+    if not renglones:
         return None
-    titulo = _nombre_retiro(retiro_numero)
-    paginas = [_pagina_formato_medicamentos(titulo, meds[0], meds) for meds in por_persona.values()]
-    return (f"Formatos_medicamentos_Encuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf",
-            _escribir_pdf(paginas, 612, 792))
+    paginas = _hojas_medicamentos(_nombre_retiro(retiro_numero), renglones)
+    return (f"Formato_medicamentos_lleno_Encuentro_{retiro_numero}_{datetime.now():%Y%m%d_%H%M}.pdf",
+            _escribir_pdf(paginas, _MED_ANCHO, _MED_ALTO))
 
 
 def generar_pdf_control_medicamentos(retiro_numero):

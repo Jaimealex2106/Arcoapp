@@ -85,7 +85,7 @@ class MedicamentosView:
                                   ft.Container(self.tf_turno, col={"xs": 12, "sm": 6})], run_spacing=8),
                 ft.Row([
                     ft.OutlinedButton("Formato en blanco (PDF)", icon=ft.Icons.PRINT, on_click=self.pdf_blanco),
-                    ft.OutlinedButton("Formatos llenos (PDF)", icon=ft.Icons.ASSIGNMENT, on_click=self.pdf_llenos),
+                    ft.OutlinedButton("Formato lleno (PDF)", icon=ft.Icons.ASSIGNMENT, on_click=self.pdf_llenos),
                     ft.OutlinedButton("Control por corrillo (PDF)", icon=ft.Icons.TABLE_VIEW, on_click=self.pdf_control),
                 ], wrap=True, spacing=8, run_spacing=8),
                 self._seccion("⏰ Próximas tomas", self.lbl_resumen, self.col_proximas,
