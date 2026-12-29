@@ -395,18 +395,50 @@ def contar_asistentes(act_id):
 
 
 def marcar_asistencia(id_miembro, id_actividad, asistio):
+    """Marca presente/falta. Estar presente quita el permiso (el permiso es para quien falta)."""
     val = 1 if (asistio is True or asistio == 1 or asistio == "Presente") else 0
     with conectar_bd() as conn:
         conn.execute("""
-            INSERT INTO asistencias (miembro_id, actividad_id, asistio) VALUES (?, ?, ?)
-            ON CONFLICT(miembro_id, actividad_id) DO UPDATE SET asistio = excluded.asistio
+            INSERT INTO asistencias (miembro_id, actividad_id, asistio, permiso) VALUES (?, ?, ?, 0)
+            ON CONFLICT(miembro_id, actividad_id) DO UPDATE SET
+                asistio = excluded.asistio,
+                permiso = CASE WHEN excluded.asistio = 1 THEN 0 ELSE asistencias.permiso END
         """, (id_miembro, id_actividad, val))
+
+
+def marcar_permiso(id_miembro, id_actividad, permiso):
+    """Marca que el integrante avisó y tenía permiso para faltar a esta actividad.
+    Con permiso queda como no presente (si estaba presente se desmarca)."""
+    val = 1 if (permiso is True or permiso == 1) else 0
+    with conectar_bd() as conn:
+        conn.execute("""
+            INSERT INTO asistencias (miembro_id, actividad_id, asistio, permiso) VALUES (?, ?, 0, ?)
+            ON CONFLICT(miembro_id, actividad_id) DO UPDATE SET
+                permiso = excluded.permiso,
+                asistio = CASE WHEN excluded.permiso = 1 THEN 0 ELSE asistencias.asistio END
+        """, (id_miembro, id_actividad, val))
+
+
+def contar_permisos(act_id):
+    with conectar_bd() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM asistencias WHERE actividad_id = ? AND permiso = 1 AND asistio = 0",
+            (int(act_id),)).fetchone()[0]
 
 
 def obtener_estado_asistencia(id_actividad):
     with conectar_bd() as conn:
         filas = conn.execute("SELECT miembro_id, asistio FROM asistencias WHERE actividad_id = ?", (id_actividad,)).fetchall()
     return {f[0]: f[1] for f in filas}
+
+
+def obtener_permisos(id_actividad):
+    """{miembro_id: 1} de quienes tienen permiso en la actividad."""
+    with conectar_bd() as conn:
+        filas = conn.execute(
+            "SELECT miembro_id FROM asistencias WHERE actividad_id = ? AND permiso = 1 AND asistio = 0",
+            (id_actividad,)).fetchall()
+    return {f[0]: 1 for f in filas}
 
 
 # ==================== RANKING PONDERADO ====================
@@ -441,6 +473,16 @@ def obtener_ranking_servidores(fecha_inicio=None, fecha_fin=None):
         """, params):
             asistencias[(m_id, tipo_id)] = n
 
+        # Permisos (faltó con permiso) por (miembro, tipo): solo sirven para desempatar
+        permisos = {}
+        for m_id, tipo_id, n in conn.execute(f"""
+            SELECT a.miembro_id, act.tipo_id, COUNT(*)
+            FROM asistencias a JOIN actividades act ON a.actividad_id = act.id
+            WHERE a.permiso = 1 AND a.asistio = 0{filtro}
+            GROUP BY a.miembro_id, act.tipo_id
+        """, params):
+            permisos[(m_id, tipo_id)] = n
+
         pesos = {}
         for r_id, tipo_id, porc in conn.execute(
             "SELECT rubrica_id, tipo_actividad_id, porcentaje FROM rubrica_actividades"
@@ -449,10 +491,11 @@ def obtener_ranking_servidores(fecha_inicio=None, fecha_fin=None):
 
     ranking = []
     for m_id, nombre, corillo, rubrica_id in miembros:
-        puntaje, total_asist = 0.0, 0
+        puntaje, total_asist, total_perm = 0.0, 0, 0
         for tipo_id, porcentaje in pesos.get(rubrica_id, []):
             asist = asistencias.get((m_id, tipo_id), 0)
             total_asist += asist
+            total_perm += permisos.get((m_id, tipo_id), 0)
             eventos = conteo_por_tipo.get(tipo_id, 0)
             if eventos > 0:
                 puntaje += (asist / eventos) * porcentaje
@@ -461,11 +504,13 @@ def obtener_ranking_servidores(fecha_inicio=None, fecha_fin=None):
             "nombre": nombre,
             "corillo": corillo or "Sin Corillo",
             "asistencias": total_asist,
+            "permisos": total_perm,
             "total_actividades": total_actividades,
             "puntaje": round(puntaje, 1),
         })
 
-    ranking.sort(key=lambda x: (-x["puntaje"], x["nombre"]))
+    # Desempate: mismo puntaje → más asistencias → más permisos → nombre
+    ranking.sort(key=lambda x: (-x["puntaje"], -x["asistencias"], -x["permisos"], x["nombre"]))
     return ranking
 
 
@@ -965,21 +1010,27 @@ def generar_csv_asistencia(act_id, criterio="nombre"):
                 FROM actividades a JOIN tipos_actividades ta ON a.tipo_id = ta.id WHERE a.id = ?
             """, (act_id,)).fetchone()
     estado = obtener_estado_asistencia(act_id) if act_id else {}
+    permisos = obtener_permisos(act_id) if act_id else {}
     filas = []
     if act:
         filas.append([f"Actividad: {act[0]} - {act[1]}", f"Fecha: {act[2]}"])
         filas.append([])
-    filas.append(["ID", "Nombre", "Corillo", "Rúbrica", "Estado"])
+    filas.append(["ID", "Nombre", "Corillo", "Rúbrica", "Estado", "Permiso"])
     presentes = 0
+    con_permiso = 0
     inactivos = ids_inactivos()
     for m_id, nombre, corillo, _ocup, _grado, rubrica, _hist in obtener_miembros_ordenados(criterio):
         if m_id in inactivos:
             continue
         asistio = estado.get(m_id, 0) == 1
+        permiso = (not asistio) and m_id in permisos
         presentes += asistio
-        filas.append([m_id, nombre, corillo or "", rubrica or "", "Asistió" if asistio else "Falta"])
+        con_permiso += permiso
+        estado_txt = "Asistió" if asistio else ("Permiso" if permiso else "Falta")
+        filas.append([m_id, nombre, corillo or "", rubrica or "", estado_txt, "P" if permiso else ""])
     filas.append([])
     filas.append(["", "Total presentes", presentes])
+    filas.append(["", "Total con permiso", con_permiso])
     fecha = act[2] if act else datetime.now().strftime("%Y-%m-%d")
     return f"Asistencia_{fecha}_{_marca_tiempo()}.csv", _csv_bytes(filas)
 
@@ -989,9 +1040,9 @@ def generar_csv_ranking(fecha_inicio=None, fecha_fin=None):
     if fecha_inicio or fecha_fin:
         filas.append([f"Periodo: {fecha_inicio or 'inicio'} a {fecha_fin or 'hoy'}"])
         filas.append([])
-    filas.append(["Lugar", "ID", "Nombre", "Corillo", "Asistencias", "Total Actividades", "Puntaje (%)"])
+    filas.append(["Lugar", "ID", "Nombre", "Corillo", "Asistencias", "Permisos", "Total Actividades", "Puntaje (%)"])
     for lugar, it in enumerate(obtener_ranking_servidores(fecha_inicio, fecha_fin), start=1):
-        filas.append([lugar, it["id"], it["nombre"], it["corillo"], it["asistencias"], it["total_actividades"], it["puntaje"]])
+        filas.append([lugar, it["id"], it["nombre"], it["corillo"], it["asistencias"], it["permisos"], it["total_actividades"], it["puntaje"]])
     filas += [[], ["PROMEDIO POR CORRILLO"], ["Lugar", "Corrillo", "Integrantes", "Promedio (%)"]]
     for lugar, g in enumerate(ranking_por_corrillo(fecha_inicio, fecha_fin), start=1):
         filas.append([lugar, g["color"], g["integrantes"], g["promedio"]])
@@ -1046,8 +1097,10 @@ def ids_inactivos():
 def marcar_asistencia_masiva(ids_miembros, id_actividad, asistio=1):
     with conectar_bd() as conn:
         conn.executemany("""
-            INSERT INTO asistencias (miembro_id, actividad_id, asistio) VALUES (?, ?, ?)
-            ON CONFLICT(miembro_id, actividad_id) DO UPDATE SET asistio = excluded.asistio
+            INSERT INTO asistencias (miembro_id, actividad_id, asistio, permiso) VALUES (?, ?, ?, 0)
+            ON CONFLICT(miembro_id, actividad_id) DO UPDATE SET
+                asistio = excluded.asistio,
+                permiso = CASE WHEN excluded.asistio = 1 THEN 0 ELSE asistencias.permiso END
         """, [(m, id_actividad, 1 if asistio else 0) for m in ids_miembros])
     return len(ids_miembros)
 
@@ -1085,7 +1138,7 @@ def historial_asistencia_miembro(m_id, fecha_inicio=None, fecha_fin=None):
     with conectar_bd() as conn:
         actividades = conn.execute(f"""
             SELECT a.id, a.fecha, a.tipo_id, ta.nombre_actividad, a.titulo_descripcion,
-                   COALESCE(s.asistio, 0)
+                   COALESCE(s.asistio, 0), CASE WHEN COALESCE(s.asistio, 0) = 0 THEN COALESCE(s.permiso, 0) ELSE 0 END
             FROM actividades a
             JOIN tipos_actividades ta ON a.tipo_id = ta.id
             LEFT JOIN asistencias s ON s.actividad_id = a.id AND s.miembro_id = ?
@@ -1094,10 +1147,11 @@ def historial_asistencia_miembro(m_id, fecha_inicio=None, fecha_fin=None):
         """, (m_id, *params)).fetchall()
 
     por_tipo = {}
-    for _id, _f, tipo_id, nombre_tipo, _t, asistio in actividades:
-        d = por_tipo.setdefault(tipo_id, {"tipo": nombre_tipo, "asistio": 0, "realizadas": 0})
+    for _id, _f, tipo_id, nombre_tipo, _t, asistio, permiso in actividades:
+        d = por_tipo.setdefault(tipo_id, {"tipo": nombre_tipo, "asistio": 0, "realizadas": 0, "permisos": 0})
         d["realizadas"] += 1
         d["asistio"] += asistio
+        d["permisos"] += permiso
     desglose, puntaje = [], 0.0
     for tipo_id, d in por_tipo.items():
         peso = pesos.get(tipo_id, 0.0)
@@ -1111,9 +1165,10 @@ def historial_asistencia_miembro(m_id, fecha_inicio=None, fecha_fin=None):
         "rubrica": rub["nombre_rubrica"] if rub else "Sin rúbrica",
         "puntaje": round(puntaje, 1),
         "asistencias": sum(a[5] for a in actividades),
+        "permisos": sum(a[6] for a in actividades),
         "total": len(actividades),
         "desglose": desglose,
-        "actividades": [(f, n, t, bool(a)) for _id, f, _tid, n, t, a in actividades],
+        "actividades": [(f, n, t, bool(a), bool(p)) for _id, f, _tid, n, t, a, p in actividades],
     }
 
 

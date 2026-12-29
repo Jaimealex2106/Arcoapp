@@ -262,6 +262,10 @@ def inicializar_base_de_datos():
             FOREIGN KEY (medicamento_id) REFERENCES medicamentos(id) ON DELETE CASCADE
         )""")
 
+        cols_asist = {fila[1] for fila in cursor.execute("PRAGMA table_info(asistencias)")}
+        if "permiso" not in cols_asist:   # 1 = faltó pero tenía permiso (desempate del ranking)
+            cursor.execute("ALTER TABLE asistencias ADD COLUMN permiso INTEGER NOT NULL DEFAULT 0")
+
         cols_part = {fila[1] for fila in cursor.execute("PRAGMA table_info(participaciones)")}
         if "figura" not in cols_part:
             cursor.execute("ALTER TABLE participaciones ADD COLUMN figura TEXT DEFAULT ''")

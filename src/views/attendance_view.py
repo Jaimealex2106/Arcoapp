@@ -53,7 +53,8 @@ class AttendanceView:
                     ft.OutlinedButton("Exportar Asistencia", icon=ft.Icons.DOWNLOAD, on_click=self.exportar_asistencia_csv),
                     self.lbl_presentes,
                 ], wrap=True),
-                ft.Text("Los integrantes marcados como inactivos no aparecen aquí ni en el ranking.",
+                ft.Text("P = permiso (avisó que faltaría). Si hay empate en el ranking, desempata quien tenga más permisos. "
+                        "Los integrantes marcados como inactivos no aparecen aquí ni en el ranking.",
                         size=11, italic=True, color=ft.Colors.GREY_600),
                 ft.Divider(),
                 self.col_lista_asistencia,
@@ -144,7 +145,8 @@ class AttendanceView:
         act_id = self._act_id()
         if act_id:
             total = len(logic.obtener_miembros_ordenados("id")) - len(logic.ids_inactivos())
-            self.lbl_presentes.value = f"Presentes: {logic.contar_asistentes(act_id)} / {total}"
+            self.lbl_presentes.value = (f"Presentes: {logic.contar_asistentes(act_id)} / {total}"
+                                        f"  ·  Permisos: {logic.contar_permisos(act_id)}")
         else:
             self.lbl_presentes.value = ""
 
@@ -175,17 +177,31 @@ class AttendanceView:
             return
 
         guardadas = logic.obtener_estado_asistencia(act_id)
+        con_permiso = logic.obtener_permisos(act_id)
 
         for m_id, nombre, corillo, _ocup, _grado, rubrica, _hist in miembros:
             sw = ft.Switch(value=bool(guardadas.get(m_id, 0)))
+            chk = ft.Checkbox(label="P", tooltip="Permiso: avisó que no podía asistir",
+                              value=bool(con_permiso.get(m_id, 0)) and not guardadas.get(m_id, 0))
 
-            def switch_changed(e, id_m=m_id, act=act_id):
+            def switch_changed(e, id_m=m_id, act=act_id, chk=chk):
                 logic.marcar_asistencia(id_m, act, 1 if e.control.value else 0)
+                if e.control.value:
+                    chk.value = False          # presente: ya no necesita permiso
+                self._ranking_pendiente = True
+                self._actualizar_contador()
+                self.page.update()
+
+            def permiso_changed(e, id_m=m_id, act=act_id, sw=sw):
+                logic.marcar_permiso(id_m, act, 1 if e.control.value else 0)
+                if e.control.value:
+                    sw.value = False           # con permiso no está presente
                 self._ranking_pendiente = True
                 self._actualizar_contador()
                 self.page.update()
 
             sw.on_change = switch_changed
+            chk.on_change = permiso_changed
             self.col_lista_asistencia.controls.append(ft.Container(
                 content=ft.Row([
                     ft.Column([
@@ -196,7 +212,7 @@ class AttendanceView:
                         ft.Text(nombre, weight=ft.FontWeight.BOLD, size=14),
                         ft.Text(corillo or "Sin corillo", size=11, color=ft.Colors.GREY_600),
                     ], expand=True, spacing=2),
-                    sw,
+                    ft.Row([chk, sw], spacing=4, tight=True),
                 ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 padding=12, border=ft.Border.all(1, ft.Colors.GREY_300), border_radius=8,
             ))
@@ -253,7 +269,9 @@ class AttendanceView:
                         ft.Text(f"Corillo: {item['corillo']}", size=11, color=ft.Colors.GREY_700),
                     ], expand=True, spacing=2),
                     ft.Column([
-                        ft.Text(f"{item['asistencias']}/{item['total_actividades']}", size=12, weight=ft.FontWeight.BOLD),
+                        ft.Text(f"Asist. {item['asistencias']}/{item['total_actividades']}", size=12,
+                                weight=ft.FontWeight.BOLD),
+                        ft.Text(f"Permisos: {item['permisos']}", size=11, color=ft.Colors.ORANGE_800),
                         ft.Text(f"{item['puntaje']}%", size=14, color=ft.Colors.BLUE_800, weight=ft.FontWeight.BOLD),
                     ], horizontal_alignment=ft.CrossAxisAlignment.END, spacing=2),
                     ft.IconButton(icon=ft.Icons.RECEIPT_LONG, tooltip="Ver historial", icon_size=20,

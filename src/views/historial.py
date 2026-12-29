@@ -32,12 +32,13 @@ def mostrar_historial_integrante(page: ft.Page, m_id, fecha_inicio=None, fecha_f
 
     filas_actividades = [
         ft.Row([
-            ft.Icon(ft.Icons.CHECK_CIRCLE if asistio else ft.Icons.CANCEL, size=16,
-                    color=ft.Colors.GREEN_600 if asistio else ft.Colors.RED_400),
+            ft.Icon(ft.Icons.CHECK_CIRCLE if asistio else (ft.Icons.EVENT_BUSY if permiso else ft.Icons.CANCEL),
+                    size=16,
+                    color=ft.Colors.GREEN_600 if asistio else (ft.Colors.ORANGE_700 if permiso else ft.Colors.RED_400)),
             ft.Text(fecha, size=12, width=85, color=ft.Colors.GREY_700),
-            ft.Text(f"{tipo.capitalize()} — {titulo}", size=12, expand=True),
+            ft.Text(f"{tipo.capitalize()} — {titulo}" + ("  (permiso)" if permiso else ""), size=12, expand=True),
         ])
-        for fecha, tipo, titulo, asistio in h["actividades"]
+        for fecha, tipo, titulo, asistio, permiso in h["actividades"]
     ]
 
     dlg = ft.AlertDialog(
@@ -53,6 +54,8 @@ def mostrar_historial_integrante(page: ft.Page, m_id, fecha_inicio=None, fecha_f
                                    weight=ft.FontWeight.BOLD, color=ft.Colors.BLUE_800)], spacing=0),
                         ft.Column([ft.Text("Asistencias", size=11), ft.Text(f"{h['asistencias']} de {h['total']}",
                                    size=20, weight=ft.FontWeight.BOLD)], spacing=0),
+                        ft.Column([ft.Text("Permisos", size=11), ft.Text(f"{h['permisos']}",
+                                   size=20, weight=ft.FontWeight.BOLD, color=ft.Colors.ORANGE_800)], spacing=0),
                     ], alignment=ft.MainAxisAlignment.SPACE_AROUND),
                     bgcolor=ft.Colors.BLUE_50, padding=10, border_radius=8,
                 ),

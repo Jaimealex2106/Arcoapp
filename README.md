@@ -206,3 +206,9 @@ Cada figura equivale a un color: ● Círculo = Celeste · ▲ Triángulo = Rojo
 - **Revisión final** (Preencuentro › Día del encuentro, o Gestión Encuentros › 3): muestra cuántos hay por corrillo, mujeres/hombres, edad promedio y salud; marca los problemas (corrillos desequilibrados, familiares juntos, sexos o edades disparejos, inscritos sin color, datos faltantes) y propone los cambios mínimos para corregirlos. Puedes desmarcar los que no quieras antes de aplicarlos.
 - **Combinar BD** ahora también completa las fichas: si otra mesa capturó la fecha, el sexo, teléfonos, salud o notas de un chico que ya existía, se copian a la principal.
 - **Medicamentos** (pestaña nueva): se recibe lo que entrega el tutor (medicamento, dosis, vía, cada cuánto u horas fijas, primera toma, motivo, indicaciones, cantidad, quién entregó y quién recibió), se registra cada toma con hora y quién la dio, avisa en rojo cuando ya le toca a alguien y se marca la devolución al final. Imprime el **formato en blanco** (una hoja horizontal para 15 renglones: varios adolescentes, con firma del tutor y casillas de tomas), el **formato lleno** con lo capturado y el **control por corrillo**. «Combinar BD» también junta medicamentos y tomas de otras mesas.
+
+
+## Permisos en la asistencia (v2.6)
+- En *Pase de lista* cada integrante tiene una casilla **P** (permiso) junto al interruptor de asistencia; son excluyentes (con permiso no está presente).
+- El ranking muestra **asistencias y permisos**; si hay empate, desempata quien tenga más permisos.
+- Los exportes de asistencia y ranking incluyen la columna de permisos; el historial del integrante marca las actividades con permiso.
